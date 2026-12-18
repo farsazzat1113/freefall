@@ -216,10 +216,33 @@ jobs:
           Set-Content -LiteralPath "$demo\message.html" -Value $p2 -Encoding utf8
           "demo pages: $((Get-ChildItem $demo).Name -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
           "DEMO_DIR=$demo" | Out-File -Encoding ascii -Append $env:GITHUB_ENV
+      - name: Make a small file to download and serve it locally
+        shell: pwsh
+        run: |
+          $dir = "$env:TEMP\freefall-serve"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $line = 'Freefall typed this demo text on a Windows runner. It is here so the download has a few hundred kilobytes of boring text in it.' + "`r`n"
+          $text = $line * 2600
+          Set-Content -LiteralPath "$dir\demo.txt" -Value $text -Encoding ascii -NoNewline
+          Compress-Archive -Path "$dir\demo.txt" -DestinationPath "$dir\demo.zip" -Force
+          "serving: $((Get-Item "$dir\demo.zip").Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+          $py = (Get-Command python).Source
+          $srv = Start-Process $py -ArgumentList '-m','http.server','8000','--bind','127.0.0.1','--directory',$dir -PassThru -WindowStyle Hidden
+          $srv.Id | Out-File -Encoding ascii out/httpserver.pid
+          Start-Sleep -Seconds 2
+          $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/demo.zip -Method Head
+          "local server: $($r.StatusCode) $($r.Headers['Content-Type']) $($r.Headers['Content-Length'])" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Clear Downloads so the arrival is unambiguous
+        shell: pwsh
+        run: |
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          New-Item -ItemType Directory -Force -Path $dl | Out-Null
+          Get-ChildItem -LiteralPath $dl -Force | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
+          "downloads folder: $dl ($((Get-ChildItem $dl -Force).Count) entries)" | Tee-Object -FilePath out/verdict.txt -Append
       - name: Start the recording
         shell: pwsh
         run: |
-          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 210 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/demo-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
+          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 330 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/demo-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
           (Get-Date).ToString('o') | Set-Content -LiteralPath out/recstart.txt -Encoding ascii
           $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
@@ -294,6 +317,38 @@ jobs:
           & $exe --text "type this into the message box: second field, a multi-line box, a different control kind" --mode background --private msedge --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskC.log
           "stage 3 client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+      - name: Stage 4 - download a small file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win4{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($w.Current.Name -like '*Freefall demo - message box*') {
+              $h = [IntPtr]$w.Current.NativeWindowHandle
+              if ($h -ne [IntPtr]::Zero) { [Win4]::ShowWindow($h, 3) | Out-Null; [Win4]::SetForegroundWindow($h) | Out-Null }
+            }
+          }
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
+          & $exe --text "download the file at http://127.0.0.1:8000/demo.zip into my Downloads folder" --mode background --private msedge --yes --seconds 150 2>&1 | Out-File -Encoding utf8 out/taskD.log
+          "stage 4 client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 6
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          "downloads now: $((Get-ChildItem $dl -Force | Select-Object -ExpandProperty Name) -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
+          Get-ChildItem -LiteralPath $dl -Force | ForEach-Object { "  $($_.Name) $($_.Length) bytes" } | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Process explorer.exe $dl | Out-Null
+          Start-Sleep -Seconds 6
+          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($w.Current.Name -like '*Downloads*') {
+              $h = [IntPtr]$w.Current.NativeWindowHandle
+              if ($h -ne [IntPtr]::Zero) { [Win4]::ShowWindow($h, 3) | Out-Null; [Win4]::SetForegroundWindow($h) | Out-Null }
+            }
+          }
+          Start-Sleep -Seconds 8
       - name: Read every target back and say what happened
         if: always()
         shell: pwsh
@@ -333,6 +388,10 @@ jobs:
           if ($b -match 'Marvin Solo') { $ok++ ; "RESULT 2: the browser field has its line." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 2: the browser field is empty or wrong." | Tee-Object -FilePath out/verdict.txt -Append }
           if ($c -match 'different control kind') { $ok++ ; "RESULT 3: the multi-line box has its line." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 3: the multi-line box is empty or wrong." | Tee-Object -FilePath out/verdict.txt -Append }
           "TOTAL: $ok of 3 targets received the text." | Tee-Object -FilePath out/verdict.txt -Append
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          $got = Get-ChildItem -LiteralPath $dl -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'demo*' } | Select-Object -First 1
+          if ($got) { "RESULT 4: the file arrived in Downloads: $($got.Name), $($got.Length) bytes." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 4: nothing from the download is in Downloads." | Tee-Object -FilePath out/verdict.txt -Append }
+          if (Test-Path out/httpserver.pid) { Stop-Process -Id (Get-Content out/httpserver.pid) -Force -ErrorAction SilentlyContinue }
       - name: Stop the recording and cut the interesting part
         if: always()
         shell: pwsh
@@ -343,7 +402,7 @@ jobs:
             $ffpid = Get-Content out/ffmpeg.pid
             $proc = Get-Process -Id $ffpid -ErrorAction SilentlyContinue
             if ($proc) {
-              $proc | Wait-Process -Timeout 200 -ErrorAction SilentlyContinue
+              $proc | Wait-Process -Timeout 320 -ErrorAction SilentlyContinue
               if (Get-Process -Id $ffpid -ErrorAction SilentlyContinue) { "ffmpeg still running; stopping it" | Tee-Object -FilePath out/verdict.txt -Append; Stop-Process -Id $ffpid -Force -ErrorAction SilentlyContinue }
             }
             if (Test-Path out/ffmpeg.exit) { "ffmpeg exit code: $(Get-Content out/ffmpeg.exit)" | Tee-Object -FilePath out/verdict.txt -Append }
@@ -362,7 +421,7 @@ jobs:
             }
           }
           if ($end -le $start) { $start = 0; $end = 200 }
-          $dur = [math]::Min(92, $end - $start)
+          $dur = [math]::Min(115, $end - $start)
           "cutting from $([math]::Round($start,1))s for $([math]::Round($dur,1))s" | Tee-Object -FilePath out/verdict.txt -Append
           ffmpeg -y -ss $start -i out/demo-raw.mp4 -t $dur -c:v libx264 -preset veryfast -pix_fmt yuv420p out/demo.mp4 2>&1 | Select-Object -Last 3 | Tee-Object -FilePath out/verdict.txt -Append
           if (Test-Path out/demo.mp4) {
