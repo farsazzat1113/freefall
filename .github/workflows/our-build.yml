@@ -290,22 +290,21 @@ jobs:
           & $exe --text "type this sentence: the first target is Notepad, and this is the first sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskA.log
           "stage A client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           Start-Sleep -Seconds 2
-      - name: Stage B - a different sentence into a second Notepad window
+      - name: Put the download page in front
         shell: pwsh
         run: |
-          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinB{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $np2 = Start-Process notepad -PassThru
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinC{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+          $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+          if ($b) {
+            (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
+            Start-Sleep -Seconds 1
+            [WinC]::ShowWindow($b.MainWindowHandle, 3) | Out-Null
+            [WinC]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
+            "page in front: $($b.MainWindowTitle)" | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "no browser window to put in front" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 3
-          $np2.Refresh()
-          [WinB]::ShowWindow($np2.MainWindowHandle, 3) | Out-Null
-          [WinB]::SetForegroundWindow($np2.MainWindowHandle) | Out-Null
-          "notepad windows: $((Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle }) -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 2
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          & $exe --text "type this sentence: the second target is a different Notepad window, second sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskB.log
-          "stage B client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 2
       - name: Stage C - speak the Egyptian Arabic command
         shell: pwsh
         run: |
@@ -406,6 +405,107 @@ jobs:
           $tag = "voice-${{ github.run_number }}"
           gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall showcase ${{ github.run_number }}" --notes "One recording: a sentence typed into Notepad, a different sentence into a second Notepad window, then synthetic Egyptian Arabic speech through --voice-file that downloads a small file." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
           "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/voice.mp4" | Tee-Object -FilePath out/verdict.txt -Append
+
+  # End-to-end test of the prewired setup: run the installer script on a clean
+  # runner, then prove the app answers with no further setup. The key comes from
+  # the repository secret into gemini-key.txt next to the script, exactly as it
+  # would on his machine; it is never written into the script or the artifact.
+  windows-prewired:
+    name: windows-prewired
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
+      - name: Stage the setup folder the way he will get it
+        shell: pwsh
+        run: |
+          $stage = "$env:TEMP\freefall-setup"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          Copy-Item "clients/windows/packaging/out/Freefall-$version-x64.msi" "$stage\Freefall-windows-x64.msi"
+          Copy-Item "scripts/prewired/Install-Freefall.ps1" "$stage\Install-Freefall.ps1"
+          Set-Content -LiteralPath "$stage\gemini-key.txt" -Value $env:GEMINI_API_KEY -Encoding ascii -NoNewline
+          "staged: $((Get-ChildItem $stage).Name -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
+          "STAGE=$stage" | Out-File -Encoding ascii -Append $env:GITHUB_ENV
+      - name: Run the setup script
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          & "$env:STAGE\Install-Freefall.ps1" 2>&1 | Tee-Object -FilePath out/install.log
+          "installer exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Get-Content out/install.log | Select-Object -Last 40 | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Check what the script left behind
+        if: always()
+        shell: pwsh
+        run: |
+          $cfg = Join-Path $env:USERPROFILE '.config\freefall\config.toml'
+          "config exists: $(Test-Path $cfg)" | Tee-Object -FilePath out/verdict.txt -Append
+          if (Test-Path $cfg) { Get-Content $cfg | Tee-Object -FilePath out/verdict.txt -Append }
+          $k = [Environment]::GetEnvironmentVariable('GEMINI_API_KEY', 'User')
+          "user env var set: $([bool]$k) (length $($k.Length))" | Tee-Object -FilePath out/verdict.txt -Append
+          "script deleted itself: $(-not (Test-Path "$env:STAGE\Install-Freefall.ps1"))" | Tee-Object -FilePath out/verdict.txt -Append
+          "key file deleted: $(-not (Test-Path "$env:STAGE\gemini-key.txt"))" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Prove the app answers with no further setup
+        if: always()
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $k = [Environment]::GetEnvironmentVariable('GEMINI_API_KEY', 'User')
+          $env:GEMINI_API_KEY = $k
+          $np = Start-Process notepad -PassThru
+          Start-Sleep -Seconds 3
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinP{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+          $np.Refresh()
+          [WinP]::ShowWindow($np.MainWindowHandle, 3) | Out-Null
+          [WinP]::SetForegroundWindow($np.MainWindowHandle) | Out-Null
+          Start-Sleep -Seconds 2
+          $exe = Join-Path $env:ProgramFiles 'Freefall/bin/freefall-windows.exe'
+          & $exe --text 'type the words: prewired and ready' --mode background --private notepad --yes --seconds 120 2>&1 | Tee-Object -FilePath out/task.log
+          "client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 3
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $typed = ''
+          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($w.Current.Name -notlike '*Notepad*') { continue }
+            foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+              if ($e.Current.ControlType.ProgrammaticName -notmatch 'Document|Edit') { continue }
+              try { $v = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1) } catch { $v = '' }
+              if ([string]::IsNullOrWhiteSpace($v)) { try { $v = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { $v = '' } }
+              if (-not [string]::IsNullOrWhiteSpace($v)) { $typed = $v.Trim(); break }
+            }
+          }
+          "Notepad holds: [$typed]" | Tee-Object -FilePath out/verdict.txt -Append
+          if ($typed -match 'prewired and ready') { "RESULT: the app answered with no further setup." | Tee-Object -FilePath out/verdict.txt -Append }
+          else { "RESULT: the app did not type; see the log above." | Tee-Object -FilePath out/verdict.txt -Append }
+      - name: Show the verdict
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out/verdict.txt) { Get-Content out/verdict.txt >> $env:GITHUB_STEP_SUMMARY; Get-Content out/verdict.txt }
+          if (Test-Path out/task.log) { "--- client log ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/task.log -Tail 30 >> $env:GITHUB_STEP_SUMMARY }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: freefall-prewired
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
 
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
 # uncomment this job (it is upstream's own DMG script, ad-hoc signed).
