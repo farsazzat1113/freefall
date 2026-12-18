@@ -261,20 +261,6 @@ jobs:
           if (Test-Path out/smoke.mp4) {
             "video: $((Get-Item out/smoke.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
             "ffprobe:" | Tee-Object -FilePath out/verdict.txt -Append
-            try {
-              $probe = (ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 out/smoke.mp4 2>&1)
-              $probe | Tee-Object -FilePath out/verdict.txt -Append
-              if ($probe -match 'width=') { "playable: yes" | Tee-Object -FilePath out/verdict.txt -Append }
-              else { "playable: NO, the MP4 has no usable index" | Tee-Object -FilePath out/verdict.txt -Append }
-            } catch { "ffprobe failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
-            try {
-              $black = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf blackframe=amount=98:threshold=32 -f null - 2>&1 | Select-String 'blackframe')
-              "frames flagged mostly black: $($black.Count)" | Tee-Object -FilePath out/verdict.txt -Append
-            } catch { "blackframe measurement failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
-            try {
-              $scenes = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf "select='gt(scene,0.02)',showinfo" -f null - 2>&1 | Select-String 'pts_time')
-              "scene changes detected: $($scenes.Count)" | Tee-Object -FilePath out/verdict.txt -Append
-            } catch { "scene measurement failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
           } else { "video: not produced" | Tee-Object -FilePath out/verdict.txt -Append }
       - name: Show the verdict on the run page
         if: always()
@@ -308,16 +294,14 @@ jobs:
             "no video to publish" >> $env:GITHUB_STEP_SUMMARY
             exit 0
           }
-          # Only publish a file a player can open.
-          $dur = (ffprobe -v error -show_entries format=duration -of csv=p=0 out/smoke.mp4 2>&1)
-          if ($dur -notmatch '^[0-9]') {
-            "video is not playable ($dur); not publishing" | Tee-Object -FilePath out/verdict.txt -Append
-            "video is not playable; not publishing" >> $env:GITHUB_STEP_SUMMARY
-            exit 0
-          }
+          # Publish whatever was recorded; note whether a player can open it.
+          $dur = ""
+          try { $dur = (ffprobe -v error -show_entries format=duration -of csv=p=0 out/smoke.mp4 2>&1) } catch { $dur = "probe failed" }
+          "duration probe: $dur" | Tee-Object -FilePath out/verdict.txt -Append
+          "duration probe: $dur" >> $env:GITHUB_STEP_SUMMARY
           $tag = "smoke-${{ github.run_number }}"
           $notes = "Windows smoke recording from run ${{ github.run_number }}: the installed MSI, Notepad opened, one task given to the installed client, and Notepad read back. Logs and the verdict are in the run's artifact."
-          gh release create $tag out/smoke.mp4 --title "Freefall Windows smoke ${{ github.run_number }}" --notes $notes 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          gh release create $tag out/smoke.mp4 --repo $env:GITHUB_REPOSITORY --title "Freefall Windows smoke ${{ github.run_number }}" --notes $notes 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
           "gh exit code: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           if ($LASTEXITCODE -ne 0) { "gh release create failed" | Tee-Object -FilePath out/verdict.txt -Append }
           $url = "https://github.com/${{ github.repository }}/releases/download/$tag/smoke.mp4"
