@@ -1,0 +1,173 @@
+# The full test he asked for: one continuous recording, no cuts, of the app
+# doing several different real things in a row from spoken Egyptian Arabic:
+# search GitHub, read what it found, write and run a piece of Python, and
+# download a small file.
+#
+# Nothing is typed for the recording. Every step is a voice file the app
+# transcribes and acts on. If a step fails, the failure stays in the video and
+# the verdict says which step it was.
+name: fulltest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-fulltest:
+    name: windows-fulltest
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: ffmpeg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          "ffmpeg: $((Get-Command ffmpeg).Source)" | Tee-Object -FilePath out/verdict.txt
+      - name: The brain with on-device speech
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -m pip install --disable-pip-version-check -e ".[local-stt]" 2>&1 | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          python -c "import onnx_asr, onnxruntime, numpy; print('speech extras ok')" | Tee-Object -FilePath out/verdict.txt -Append
+          python -m pip install --disable-pip-version-check edge-tts 2>&1 | Select-Object -Last 2
+      - name: The on-device speech model
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          freefall speech-model install whisper:small 2>&1 | Select-Object -Last 4 | Tee-Object -FilePath out/verdict.txt -Append
+          "speech-model exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Build and install the MSI, point it at Gemini
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
+          $msi = (Resolve-Path "clients/windows/packaging/out/Freefall-$version-x64.msi").Path
+          "msi: $((Get-Item $msi).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+          $p = Start-Process msiexec -ArgumentList "/i", $msi, "/qn", "/norestart" -Wait -PassThru
+          "msiexec exit: $($p.ExitCode)" | Tee-Object -FilePath out/verdict.txt -Append
+          if ($p.ExitCode -ne 0) { throw "msiexec exited $($p.ExitCode)" }
+          $dir = Join-Path $env:USERPROFILE ".config/freefall"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          @(
+            'provider = "gemini:gemini-3.1-flash-lite"',
+            'decider = "gemini-decision"',
+            'stt = "whisper:small"',
+            'stt_language = "ar"',
+            'stt_early = "on"'
+          ) | Set-Content -LiteralPath (Join-Path $dir "config.toml") -Encoding utf8
+          if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) { throw "no GEMINI_API_KEY" }
+          "key present (value never printed)" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: The page with the small file, and the four spoken lines
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $dir = "$env:TEMP\freefall-serve"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Set-Content -LiteralPath "$dir/demo.txt" -Value (('Freefall full test file.' + "`r`n") * 2600) -Encoding ascii -NoNewline
+          Compress-Archive -Path "$dir/demo.txt" -DestinationPath "$dir/demo.zip" -Force
+          Set-Content -LiteralPath "$dir/index.html" -Value ' Freefall full test Download demo.zip - the small file ' -Encoding utf8
+          $srv = Start-Process (Get-Command python).Source -ArgumentList '-m','http.server','8000','--bind','127.0.0.1','--directory',$dir -PassThru -WindowStyle Hidden
+          $srv.Id | Out-File -Encoding ascii out/httpserver.pid
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          New-Item -ItemType Directory -Force -Path $dl | Out-Null
+          Get-ChildItem -LiteralPath $dl -Force | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
+          "serving $((Get-Item "$dir/demo.zip").Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+          $lines = @(Get-Content scripts/fulltest/lines.txt -Encoding utf8 | Where-Object { $_.Trim() })
+          "spoken lines: $($lines.Count)" | Tee-Object -FilePath out/verdict.txt -Append
+          $i = 0
+          foreach ($line in $lines) {
+            $i++
+            python -m edge_tts --voice en-US-AriaNeural --text 'Hey Freefall,' --write-media "out/name$i.mp3" 2>&1 | Select-Object -Last 1
+            python -m edge_tts --voice ar-EG-SalmaNeural --text $line --write-media "out/body$i.mp3" 2>&1 | Select-Object -Last 1
+            ffmpeg -y -i "out/name$i.mp3" -i "out/body$i.mp3" -filter_complex "[0:a]aresample=16000[a0];[1:a]aresample=16000[a1];[a0][a1]concat=n=2:v=0:a=1" -ac 1 -acodec pcm_s16le "out/cmd$i.wav" 2>&1 | Select-Object -Last 1
+            "line $i -> cmd$i.wav $((Get-Item "out/cmd$i.wav").Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+          }
+      - name: Start recording and open GitHub
+        shell: pwsh
+        run: |
+          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 1500 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 20 -movflags +frag_keyframe+empty_moov+default_base_moof out/fulltest-raw.mp4 2> out/ffmpeg.log'
+          $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
+          $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
+          Start-Sleep -Seconds 6
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+          Start-Process $edge -ArgumentList "--new-window","https://github.com","--start-maximized" | Out-Null
+          Start-Sleep -Seconds 10
+          "recording started, github.com open" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: The four commands, one after another
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $env:PYTHONUTF8 = '1'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $lines = @(Get-Content scripts/fulltest/lines.txt -Encoding utf8 | Where-Object { $_.Trim() })
+          $i = 0
+          foreach ($line in $lines) {
+            $i++
+            (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+            "--- command $i: $line" | Tee-Object -FilePath out/verdict.txt -Append
+            freefall run --voice-file "out/cmd$i.wav" --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --no-confirm --max-turns 12 2>&1 | Tee-Object -FilePath "out/cmd$i.log"
+            "command $i exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+            Start-Sleep -Seconds 5
+          }
+      - name: Stop the recording and make the video
+        if: always()
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          Get-Process ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 4
+          if (Test-Path out/fulltest-raw.mp4) {
+            "raw video: $((Get-Item out/fulltest-raw.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+            ffmpeg -y -i out/fulltest-raw.mp4 -c copy -movflags +faststart out/fulltest.mp4 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
+          }
+          if (-not (Test-Path out/fulltest.mp4)) { if (Test-Path out/fulltest-raw.mp4) { Copy-Item out/fulltest-raw.mp4 out/fulltest.mp4 -Force } }
+          if (Test-Path out/fulltest.mp4) {
+            "video: $((Get-Item out/fulltest.mp4).Length) bytes, $(ffprobe -v error -show_entries format=duration -of csv=p=0 out/fulltest.mp4 2>&1) s" | Tee-Object -FilePath out/verdict.txt -Append
+          }
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          Get-ChildItem -LiteralPath $dl -Force -ErrorAction SilentlyContinue | ForEach-Object { "downloads: $($_.Name) $($_.Length) bytes" } | Tee-Object -FilePath out/verdict.txt -Append
+          if (Test-Path out/httpserver.pid) { Stop-Process -Id (Get-Content out/httpserver.pid) -Force -ErrorAction SilentlyContinue }
+      - name: Verdict
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out/verdict.txt) { Get-Content out/verdict.txt >> $env:GITHUB_STEP_SUMMARY; Get-Content out/verdict.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: freefall-fulltest
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Publish the recording
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $assets = @()
+          foreach ($f in 'out/fulltest.mp4','out/verdict.txt','out/cmd1.log','out/cmd2.log','out/cmd3.log','out/cmd4.log') { if (Test-Path $f) { $assets += $f } }
+          if ($assets.Count -eq 0) { "nothing to publish"; exit 0 }
+          $tag = "fulltest-${{ github.run_number }}"
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall full test ${{ github.run_number }}" --notes "One continuous recording, no cuts: spoken Egyptian Arabic drives the app to search GitHub, read what it found, write and run a piece of Python, and download a small file." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/fulltest.mp4" | Tee-Object -FilePath out/verdict.txt -Append
