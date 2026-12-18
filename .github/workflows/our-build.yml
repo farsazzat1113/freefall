@@ -151,364 +151,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # One continuous recording of the installed client typing into three
-  # different targets: a full sentence into Notepad, a single-line field in a
-  # local web page in Edge, then a multi-line box on a second page. Every page
-  # also carries a read-only field and an unfocused sibling so the app has to
-  # pick the focused control rather than guess.
-  windows-demo:
-    name: windows-demo
-    runs-on: windows-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write       # publish the recording as a release asset
-    env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.13"
-      - name: Rust toolchain (pinned)
-        shell: bash
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
-          rustup default "$RUST_TOOLCHAIN"
-      - name: ffmpeg
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { throw "ffmpeg is missing" }
-          "ffmpeg: $((Get-Command ffmpeg).Source)" | Tee-Object -FilePath out/verdict.txt
-      - name: Build the MSI
-        shell: pwsh
-        run: |
-          $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
-          clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
-      - name: Install it and point it at Gemini
-        shell: pwsh
-        run: |
-          $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
-          $msi = (Resolve-Path "clients/windows/packaging/out/Freefall-$version-x64.msi").Path
-          $log = (Resolve-Path "out").Path + "/msi-install.log"
-          $p = Start-Process msiexec -ArgumentList "/i", $msi, "/qn", "/norestart", "/l*v", $log -Wait -PassThru
-          "msiexec exit code: $($p.ExitCode)" | Tee-Object -FilePath out/verdict.txt -Append
-          if ($p.ExitCode -ne 0) { throw "msiexec exited $($p.ExitCode)" }
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          if (-not (Test-Path -LiteralPath $exe)) { throw "the installed client is missing at $exe" }
-          $dir = Join-Path $env:USERPROFILE ".config/freefall"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          'provider = "gemini:gemini-3.1-flash-lite"' | Set-Content -LiteralPath (Join-Path $dir "config.toml") -Encoding ascii
-          if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) { throw "no GEMINI_API_KEY on this repository" }
-          "GEMINI_API_KEY is present (value never printed)." | Tee-Object -FilePath out/verdict.txt -Append
-      - name: Write the demo pages
-        shell: pwsh
-        run: |
-          $demo = "$env:TEMP\freefall-demo"
-          New-Item -ItemType Directory -Force -Path $demo | Out-Null
-          $style = '<style>body{font:16px Segoe UI,sans-serif;margin:18px;background:#fff}input,textarea{display:block;width:92%;font:18px Consolas,monospace;margin:6px 0 16px;padding:8px;border:2px solid #444}h2{font-size:16px;margin:10px 0 4px}</style>'
-          $p1 = '<!doctype html><meta charset="utf-8"><title>Freefall demo - name field</title>' + $style + '<h2>1. single-line field (focused)</h2><input id="name" autofocus placeholder="typing goes here"><h2>2. multi-line box on this page (not focused)</h2><textarea id="notes" rows="3"></textarea><h2>3. read-only field (must be skipped)</h2><input id="ro" readonly value="read only">'
-          $p2 = '<!doctype html><meta charset="utf-8"><title>Freefall demo - message box</title>' + $style + '<h2>4. multi-line box (focused)</h2><textarea id="message" autofocus rows="5" placeholder="typing goes here"></textarea><h2>5. single-line field on this page (not focused)</h2><input id="other">'
-          Set-Content -LiteralPath "$demo\name.html" -Value $p1 -Encoding utf8
-          Set-Content -LiteralPath "$demo\message.html" -Value $p2 -Encoding utf8
-          "demo pages: $((Get-ChildItem $demo).Name -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
-          "DEMO_DIR=$demo" | Out-File -Encoding ascii -Append $env:GITHUB_ENV
-      - name: Make a small file to download and serve it locally
-        shell: pwsh
-        run: |
-          $dir = "$env:TEMP\freefall-serve"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $line = 'Freefall typed this demo text on a Windows runner. It is here so the download has a few hundred kilobytes of boring text in it.' + "`r`n"
-          $text = $line * 2600
-          Set-Content -LiteralPath "$dir\demo.txt" -Value $text -Encoding ascii -NoNewline
-          Compress-Archive -Path "$dir\demo.txt" -DestinationPath "$dir\demo.zip" -Force
-          "serving: $((Get-Item "$dir\demo.zip").Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
-          $py = (Get-Command python).Source
-          $srv = Start-Process $py -ArgumentList '-m','http.server','8000','--bind','127.0.0.1','--directory',$dir -PassThru -WindowStyle Hidden
-          $srv.Id | Out-File -Encoding ascii out/httpserver.pid
-          Start-Sleep -Seconds 2
-          $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/demo.zip -Method Head
-          "local server: $($r.StatusCode) $($r.Headers['Content-Type']) $($r.Headers['Content-Length'])" | Tee-Object -FilePath out/verdict.txt -Append
-      - name: Clear Downloads so the arrival is unambiguous
-        shell: pwsh
-        run: |
-          $dl = Join-Path $env:USERPROFILE 'Downloads'
-          New-Item -ItemType Directory -Force -Path $dl | Out-Null
-          Get-ChildItem -LiteralPath $dl -Force | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
-          "downloads folder: $dl ($((Get-ChildItem $dl -Force).Count) entries)" | Tee-Object -FilePath out/verdict.txt -Append
-      - name: Start the recording
-        shell: pwsh
-        run: |
-          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 330 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/demo-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
-          (Get-Date).ToString('o') | Set-Content -LiteralPath out/recstart.txt -Encoding ascii
-          $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
-          $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
-          "recording started, pid $($ff.Id) at $(Get-Content out/recstart.txt)" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 5
-      - name: Stage 1 - a full sentence into Notepad
-        shell: pwsh
-        run: |
-          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $np = Start-Process notepad -PassThru
-          Start-Sleep -Seconds 3
-          $np.Refresh()
-          [Win]::ShowWindow($np.MainWindowHandle, 3) | Out-Null
-          [Win]::SetForegroundWindow($np.MainWindowHandle) | Out-Null
-          Start-Sleep -Seconds 2
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          & $exe --text "type this sentence: Freefall is typing this into Notepad on a Windows runner" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskA.log
-          "stage 1 client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 2
-      - name: Stage 2 - a single-line field in the browser
-        shell: pwsh
-        run: |
-          $demo = $env:DEMO_DIR
-          $uri = 'file:///' + (($demo -replace '\\','/')) + '/name.html'
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage,msEdgeFirstRunExperience", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
-          Start-Sleep -Seconds 8
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win2{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $b = $null
-          for ($i = 0; $i -lt 20 -and -not $b; $i++) {
-            $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Freefall demo*' } | Select-Object -First 1
-            if (-not $b) { Start-Sleep -Seconds 3 }
-          }
-          "browser windows: $((Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle }) -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
-          if ($b) {
-            (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
-            Start-Sleep -Seconds 1
-            [Win2]::ShowWindow($b.MainWindowHandle, 3) | Out-Null
-            [Win2]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
-            Start-Sleep -Seconds 1
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($b.MainWindowHandle)
-            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-            $edits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-            $el = $null
-            foreach ($e in $edits) {
-              if ($e.Current.Name -like '*Address*') { continue }
-              $el = $e; break
-            }
-            if ($el) {
-              $el.SetFocus() | Out-Null
-              "focused the page field: name=[$($el.Current.Name)] focused=$($el.Current.HasKeyboardFocus)" | Tee-Object -FilePath out/verdict.txt -Append
-            } else {
-              Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Click2{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint dx,uint dy,uint d,int e);}'
-              $r = $root.Current.BoundingRectangle
-              $x = [int]($r.Left + 300); $y = [int]($r.Top + 150)
-              [Click2]::SetCursorPos($x, $y) | Out-Null
-              [Click2]::mouse_event(0x0002,0,0,0,0); [Click2]::mouse_event(0x0004,0,0,0,0)
-              "no Edit element found; clicked at $x,$y instead" | Tee-Object -FilePath out/verdict.txt -Append
-            }
-            "browser window focused: True" | Tee-Object -FilePath out/verdict.txt -Append
-          } else { "browser window focused: False" | Tee-Object -FilePath out/verdict.txt -Append }
-          Start-Sleep -Seconds 3
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          & $exe --text "type this into the name field: Marvin Solo, Cairo" --mode background --private msedge --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskB.log
-          "stage 2 client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 2
-      - name: Stage 3 - a multi-line box on a second page
-        shell: pwsh
-        run: |
-          $demo = $env:DEMO_DIR
-          $uri = 'file:///' + (($demo -replace '\\','/')) + '/message.html'
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage,msEdgeFirstRunExperience", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
-          Start-Sleep -Seconds 8
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win3{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $b = $null
-          for ($i = 0; $i -lt 15 -and -not $b; $i++) {
-            $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*message box*' } | Select-Object -First 1
-            if (-not $b) { Start-Sleep -Seconds 3 }
-          }
-          if ($b) {
-            (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
-            Start-Sleep -Seconds 1
-            [Win3]::ShowWindow($b.MainWindowHandle, 3) | Out-Null
-            [Win3]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
-            Start-Sleep -Seconds 1
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($b.MainWindowHandle)
-            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-            $edits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-            $el = $null
-            foreach ($e in $edits) {
-              if ($e.Current.Name -like '*Address*') { continue }
-              $el = $e; break
-            }
-            if ($el) {
-              $el.SetFocus() | Out-Null
-              "focused the message box: name=[$($el.Current.Name)] focused=$($el.Current.HasKeyboardFocus)" | Tee-Object -FilePath out/verdict.txt -Append
-            } else {
-              Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Click3{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint dx,uint dy,uint d,int e);}'
-              $r = $root.Current.BoundingRectangle
-              $x = [int]($r.Left + 300); $y = [int]($r.Top + 170)
-              [Click3]::SetCursorPos($x, $y) | Out-Null
-              [Click3]::mouse_event(0x0002,0,0,0,0); [Click3]::mouse_event(0x0004,0,0,0,0)
-              "no Edit element found; clicked at $x,$y instead" | Tee-Object -FilePath out/verdict.txt -Append
-            }
-            "message window focused: True" | Tee-Object -FilePath out/verdict.txt -Append
-          } else { "message window focused: False" | Tee-Object -FilePath out/verdict.txt -Append }
-          Start-Sleep -Seconds 3
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          & $exe --text "type this into the message box: second field, a multi-line box, a different control kind" --mode background --private msedge --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskC.log
-          "stage 3 client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-      - name: Stage 4 - download a small file
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win4{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($w.Current.Name -like '*Freefall demo - message box*') {
-              $h = [IntPtr]$w.Current.NativeWindowHandle
-              if ($h -ne [IntPtr]::Zero) { [Win4]::ShowWindow($h, 3) | Out-Null; [Win4]::SetForegroundWindow($h) | Out-Null }
-            }
-          }
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          & $exe --text "download the file at http://127.0.0.1:8000/demo.zip into my Downloads folder" --mode background --private msedge --yes --seconds 150 2>&1 | Out-File -Encoding utf8 out/taskD.log
-          "stage 4 client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 6
-          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-          $dl = Join-Path $env:USERPROFILE 'Downloads'
-          "downloads now: $((Get-ChildItem $dl -Force | Select-Object -ExpandProperty Name) -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
-          Get-ChildItem -LiteralPath $dl -Force | ForEach-Object { "  $($_.Name) $($_.Length) bytes" } | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Process explorer.exe $dl | Out-Null
-          Start-Sleep -Seconds 6
-          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($w.Current.Name -like '*Downloads*') {
-              $h = [IntPtr]$w.Current.NativeWindowHandle
-              if ($h -ne [IntPtr]::Zero) { [Win4]::ShowWindow($h, 3) | Out-Null; [Win4]::SetForegroundWindow($h) | Out-Null }
-            }
-          }
-          Start-Sleep -Seconds 8
-      - name: Read every target back and say what happened
-        if: always()
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          function Read-Target([string]$like, [string]$label) {
-            $texts = New-Object System.Collections.ArrayList
-            $wins = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-            foreach ($w in $wins) {
-              if ($w.Current.Name -notlike $like) { continue }
-              "  window: $($w.Current.Name)" | Tee-Object -FilePath out/readback.txt -Append
-              $all = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-              foreach ($e in $all) {
-                $ct = $e.Current.ControlType.ProgrammaticName
-                if ($ct -notmatch 'Edit|Document') { continue }
-                $v = $null
-                try { $v = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
-                if ([string]::IsNullOrWhiteSpace($v)) {
-                  try { $v = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1) } catch { }
-                }
-                if (-not [string]::IsNullOrWhiteSpace($v)) { [void]$texts.Add(($v -replace "`r?`n", ' / ').Trim()) }
-              }
-            }
-            $joined = ($texts -join ' || ')
-            "$label holds: [$joined]" | Tee-Object -FilePath out/verdict.txt -Append
-            return $joined
-          }
-          Start-Sleep -Seconds 3
-          $a = Read-Target '*Notepad*' 'Notepad'
-          $b = Read-Target '*Freefall demo - name field*' 'browser single-line field'
-          $c = Read-Target '*Freefall demo - message box*' 'browser multi-line box'
-          $ok = 0
-          if ($a -match 'Freefall is typing this into Notepad') { $ok++ ; "RESULT 1: Notepad has the sentence." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 1: Notepad does not have the sentence." | Tee-Object -FilePath out/verdict.txt -Append }
-          if ($b -match 'Marvin Solo') { $ok++ ; "RESULT 2: the browser field has its line." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 2: the browser field is empty or wrong." | Tee-Object -FilePath out/verdict.txt -Append }
-          if ($c -match 'different control kind') { $ok++ ; "RESULT 3: the multi-line box has its line." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 3: the multi-line box is empty or wrong." | Tee-Object -FilePath out/verdict.txt -Append }
-          "TOTAL: $ok of 3 targets received the text." | Tee-Object -FilePath out/verdict.txt -Append
-          $dl = Join-Path $env:USERPROFILE 'Downloads'
-          $got = Get-ChildItem -LiteralPath $dl -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'demo*' } | Select-Object -First 1
-          if ($got) { "RESULT 4: the file arrived in Downloads: $($got.Name), $($got.Length) bytes." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT 4: nothing from the download is in Downloads." | Tee-Object -FilePath out/verdict.txt -Append }
-          if (Test-Path out/httpserver.pid) { Stop-Process -Id (Get-Content out/httpserver.pid) -Force -ErrorAction SilentlyContinue }
-      - name: Stop the recording and cut the interesting part
-        if: always()
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          if (Test-Path out/ffmpeg.pid) {
-            $ffpid = Get-Content out/ffmpeg.pid
-            $proc = Get-Process -Id $ffpid -ErrorAction SilentlyContinue
-            if ($proc) {
-              $proc | Wait-Process -Timeout 320 -ErrorAction SilentlyContinue
-              if (Get-Process -Id $ffpid -ErrorAction SilentlyContinue) { "ffmpeg still running; stopping it" | Tee-Object -FilePath out/verdict.txt -Append; Stop-Process -Id $ffpid -Force -ErrorAction SilentlyContinue }
-            }
-            if (Test-Path out/ffmpeg.exit) { "ffmpeg exit code: $(Get-Content out/ffmpeg.exit)" | Tee-Object -FilePath out/verdict.txt -Append }
-          }
-          if (-not (Test-Path out/demo-raw.mp4)) { "no recording was produced" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
-          "raw: $((Get-Item out/demo-raw.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
-          $start = 0.0
-          $end = 0.0
-          if ((Test-Path out/recstart.txt) -and (Test-Path out/stages.txt)) {
-            $t0 = [datetime]::Parse((Get-Content out/recstart.txt -Raw).Trim())
-            $st = @(Get-Content out/stages.txt | Where-Object { $_.Trim() })
-            if ($st.Count -ge 4) {
-              $first = [datetime]::Parse($st[0].Trim()); $last = [datetime]::Parse($st[3].Trim())
-              $start = [math]::Max(0, ($first - $t0).TotalSeconds - 3)
-              $end = ($last - $t0).TotalSeconds + 3
-            }
-          }
-          if ($end -le $start) { $start = 0; $end = 200 }
-          $dur = [math]::Min(115, $end - $start)
-          "cutting from $([math]::Round($start,1))s for $([math]::Round($dur,1))s" | Tee-Object -FilePath out/verdict.txt -Append
-          ffmpeg -y -ss $start -i out/demo-raw.mp4 -t $dur -c:v libx264 -preset veryfast -pix_fmt yuv420p out/demo.mp4 2>&1 | Select-Object -Last 3 | Tee-Object -FilePath out/verdict.txt -Append
-          if (Test-Path out/demo.mp4) {
-            "video: $((Get-Item out/demo.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
-            "duration: $((ffprobe -v error -show_entries format=duration -of csv=p=0 out/demo.mp4 2>&1))" | Tee-Object -FilePath out/verdict.txt -Append
-          } else { "the cut failed; keeping the raw recording" | Tee-Object -FilePath out/verdict.txt -Append; Copy-Item out/demo-raw.mp4 out/demo.mp4 }
-      - name: Show the verdict on the run page
-        if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path out/verdict.txt) { Get-Content out/verdict.txt >> $env:GITHUB_STEP_SUMMARY; Get-Content out/verdict.txt }
-          if (Test-Path out/readback.txt) { "--- readback ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/readback.txt >> $env:GITHUB_STEP_SUMMARY }
-          foreach ($f in 'taskA.log','taskB.log','taskC.log') { if (Test-Path "out/$f") { "--- $f ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content "out/$f" -Tail 20 >> $env:GITHUB_STEP_SUMMARY } }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        if: always()
-        with:
-          name: freefall-windows-demo
-          path: out/
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Publish the recording as a release asset
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          if (-not (Test-Path out/demo.mp4)) { "no video to publish" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
-          $tag = "demo-${{ github.run_number }}"
-          gh release create $tag out/demo.mp4 --repo $env:GITHUB_REPOSITORY --title "Freefall Windows demo ${{ github.run_number }}" --notes "One continuous recording: the installed client typing into Notepad, a single-line browser field and a multi-line box." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
-          "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/demo.mp4" | Tee-Object -FilePath out/verdict.txt -Append
-          "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/demo.mp4" >> $env:GITHUB_STEP_SUMMARY
-
   # Voice intake, tested headlessly. A stock windows-latest runner has no
   # microphone, so the spoken command is synthetic Egyptian Arabic speech
   # (edge-tts, ar-EG voice) fed through --voice-file, which is the same
   # pipeline a microphone uses: WAV -> VAD -> speech-to-text -> the brain.
-  windows-voice:
-    name: windows-voice
+  windows-showcase:
+    name: windows-showcase
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -617,7 +265,7 @@ jobs:
       - name: Start the recording and open the page
         shell: pwsh
         run: |
-          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 240 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/voice-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
+          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 360 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/voice-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
           (Get-Date).ToString('o') | Set-Content -LiteralPath out/recstart.txt -Encoding ascii
           $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
@@ -627,7 +275,38 @@ jobs:
           Start-Process $edge -ArgumentList "--new-window","http://127.0.0.1:8000/index.html","--start-maximized" | Out-Null
           Start-Sleep -Seconds 8
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-      - name: Speak the command into the same path the microphone uses
+      - name: Stage A - a full sentence into the first Notepad
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinA{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+          $np = Start-Process notepad -PassThru
+          Start-Sleep -Seconds 3
+          $np.Refresh()
+          [WinA]::ShowWindow($np.MainWindowHandle, 3) | Out-Null
+          [WinA]::SetForegroundWindow($np.MainWindowHandle) | Out-Null
+          Start-Sleep -Seconds 2
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
+          & $exe --text "type this sentence: the first target is Notepad, and this is the first sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskA.log
+          "stage A client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 2
+      - name: Stage B - a different sentence into a second Notepad window
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinB{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+          $np2 = Start-Process notepad -PassThru
+          Start-Sleep -Seconds 3
+          $np2.Refresh()
+          [WinB]::ShowWindow($np2.MainWindowHandle, 3) | Out-Null
+          [WinB]::SetForegroundWindow($np2.MainWindowHandle) | Out-Null
+          "notepad windows: $((Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle }) -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 2
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
+          & $exe --text "type this sentence: the second target is a different Notepad window, second sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskB.log
+          "stage B client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 2
+      - name: Stage C - speak the Egyptian Arabic command
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
@@ -655,6 +334,24 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $i = 0
+          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($w.Current.Name -like '*Notepad*') {
+              $i++
+              $txt = ''
+              foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                if ($e.Current.ControlType.ProgrammaticName -notmatch 'Document|Edit') { continue }
+                try { $v = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1) } catch { $v = '' }
+                if ([string]::IsNullOrWhiteSpace($v)) { try { $v = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { $v = '' } }
+                if (-not [string]::IsNullOrWhiteSpace($v)) { $txt = $v.Trim(); break }
+              }
+              "notepad window $i [$($w.Current.Name)] holds: [$txt]" | Tee-Object -FilePath out/verdict.txt -Append
+              if ($txt -match 'first sentence') { "RESULT A: the first Notepad has its sentence." | Tee-Object -FilePath out/verdict.txt -Append }
+              if ($txt -match 'second sentence') { "RESULT B: the second Notepad has its sentence." | Tee-Object -FilePath out/verdict.txt -Append }
+            }
+          }
           $dl = Join-Path $env:USERPROFILE 'Downloads'
           $got = Get-ChildItem -LiteralPath $dl -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'demo*' } | Select-Object -First 1
           if ($got) { "RESULT: the spoken command downloaded $($got.Name), $($got.Length) bytes." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT: nothing arrived in Downloads from the spoken command." | Tee-Object -FilePath out/verdict.txt -Append }
@@ -669,9 +366,19 @@ jobs:
           }
           if (Test-Path out/voice-raw.mp4) {
             "raw video: $((Get-Item out/voice-raw.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
-            $dur = [math]::Min(110, (ffprobe -v error -show_entries format=duration -of csv=p=0 out/voice-raw.mp4 2>&1))
-            "raw duration: $dur" | Tee-Object -FilePath out/verdict.txt -Append
-            Copy-Item out/voice-raw.mp4 out/voice.mp4 -Force
+            $start = 0.0; $end = 0.0
+            if ((Test-Path out/recstart.txt) -and (Test-Path out/stages.txt)) {
+              $t0 = [datetime]::Parse((Get-Content out/recstart.txt -Raw).Trim())
+              $st = @(Get-Content out/stages.txt | Where-Object { $_.Trim() })
+              if ($st.Count -ge 1) { $start = [math]::Max(0, ([datetime]::Parse($st[0].Trim()) - $t0).TotalSeconds - 3) }
+              if ($st.Count -ge 2) { $end = ([datetime]::Parse($st[1].Trim()) - $t0).TotalSeconds + 70 }
+            }
+            if ($end -le $start) { $end = $start + 150 }
+            $dur = [math]::Min(155, $end - $start)
+            "cutting from $([math]::Round($start,1))s for $([math]::Round($dur,1))s" | Tee-Object -FilePath out/verdict.txt -Append
+            ffmpeg -y -ss $start -i out/voice-raw.mp4 -t $dur -c:v libx264 -preset veryfast -pix_fmt yuv420p out/voice.mp4 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
+            if (-not (Test-Path out/voice.mp4)) { Copy-Item out/voice-raw.mp4 out/voice.mp4 -Force }
+            "video: $((Get-Item out/voice.mp4).Length) bytes, $((ffprobe -v error -show_entries format=duration -of csv=p=0 out/voice.mp4 2>&1)) s" | Tee-Object -FilePath out/verdict.txt -Append
           }
       - name: Show the verdict and keep the evidence
         if: always()
@@ -697,7 +404,7 @@ jobs:
           foreach ($f in 'out/voice.mp4','out/voice.log','out/verdict.txt','out/voice.wav') { if (Test-Path $f) { $assets += $f } }
           if ($assets.Count -eq 0) { "nothing to publish" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
           $tag = "voice-${{ github.run_number }}"
-          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall voice demo ${{ github.run_number }}" --notes "Synthetic Egyptian Arabic speech fed through --voice-file (the microphone path), on-device whisper:small, then the app acts on the transcript." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall showcase ${{ github.run_number }}" --notes "One recording: a sentence typed into Notepad, a different sentence into a second Notepad window, then synthetic Egyptian Arabic speech through --voice-file that downloads a small file." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
           "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/voice.mp4" | Tee-Object -FilePath out/verdict.txt -Append
 
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
