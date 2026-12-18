@@ -70,6 +70,16 @@ def test_addressed_to_agent_follows_imperative_words():
     assert decide(q, text="nice weather today")[0].probability == 0.3
 
 
+def test_addressed_to_agent_hears_the_name_in_arabic():
+    # An Arabic voice saying "Freefall" transcribes as فيريث or فريڤال, and the
+    # download imperative نزّل is the one an Egyptian Arabic speaker uses.
+    q = Question("addressed_to_agent", "predicate", "Is this for the agent?")
+    assert decide(q, text='"هي فريڤال" زن الملف الصغير')[0].probability == 0.85
+    assert decide(q, text='فيريث، نزّل الملف الصغير')[0].probability == 0.85
+    assert decide(q, text='من فضلك نزل الملف الصغير من الرابط.')[0].probability == 0.85
+    assert decide(q, text='الطقس جميل اليوم')[0].probability == 0.3
+
+
 def test_other_predicates_have_fixed_answers():
     replan = Question("needs_replan", "predicate", "Did the screen change?")
     other = Question("step_done", "predicate", "Is it done?")
