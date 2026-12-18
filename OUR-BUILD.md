@@ -27,7 +27,26 @@ the pinned toolchains and the pinned dependencies are upstream's.
 
 ## Changes to upstream code
 
-None yet. Every change we make from here is listed in this section, with the
+### 1. `clients/windows/src/win/input.rs`: type with real keystrokes when the bound app is in front
+
+Why: public issue #1966. On Windows the client typed by posting `WM_CHAR`
+messages to the target's window. Many modern controls ignore posted
+characters, Notepad's edit area among them, so the client acknowledged every
+command with `ok=true` and nothing appeared. Reproduced on a clean
+windows-latest runner with the installed MSI: client exit code 0, Notepad
+still empty.
+
+What changed: in the background input path, `Msg::Char` now sends the
+character as a real unicode keystroke (`SendInput` with
+`KEYEVENTF_UNICODE`, down then up) **when the foreground window belongs to the
+bound target**, which is the same rule drive mode already uses in Private
+mode. When the bound app is not in front it keeps posting `WM_CHAR`, so
+background mode still never types into whatever else is on screen.
+
+Status: builds green (the MSI job compiles the client), but the smoke run
+still ends with an empty Notepad, so this change alone is not yet the fix.
+Next step is to log the brain's planned lines in the smoke job, to see which
+command was actually issued. Every change we make from here is listed in this section, with the
 file, what it does and why, so the diff against upstream stays readable.
 
 ## The Windows smoke job
