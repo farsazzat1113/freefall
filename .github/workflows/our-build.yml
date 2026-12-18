@@ -285,9 +285,19 @@ jobs:
             [Win2]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
             Start-Sleep -Seconds 1
             $root = [System.Windows.Automation.AutomationElement]::FromHandle($b.MainWindowHandle)
-            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'name')
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
             $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-            if ($el) { $el.SetFocus() | Out-Null; "focused the page field: $($el.Current.Name)" | Tee-Object -FilePath out/verdict.txt -Append } else { "the page field was not found" | Tee-Object -FilePath out/verdict.txt -Append }
+            if ($el) {
+              $el.SetFocus() | Out-Null
+              "focused the page field: name=[$($el.Current.Name)] focused=$($el.Current.HasKeyboardFocus)" | Tee-Object -FilePath out/verdict.txt -Append
+            } else {
+              Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Click2{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint dx,uint dy,uint d,int e);}'
+              $r = $root.Current.BoundingRectangle
+              $x = [int]($r.Left + 300); $y = [int]($r.Top + 150)
+              [Click2]::SetCursorPos($x, $y) | Out-Null
+              [Click2]::mouse_event(0x0002,0,0,0,0); [Click2]::mouse_event(0x0004,0,0,0,0)
+              "no Edit element found; clicked at $x,$y instead" | Tee-Object -FilePath out/verdict.txt -Append
+            }
             "browser window focused: True" | Tee-Object -FilePath out/verdict.txt -Append
           } else { "browser window focused: False" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 3
@@ -317,9 +327,19 @@ jobs:
             [Win3]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
             Start-Sleep -Seconds 1
             $root = [System.Windows.Automation.AutomationElement]::FromHandle($b.MainWindowHandle)
-            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'message')
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
             $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-            if ($el) { $el.SetFocus() | Out-Null; "focused the message box: $($el.Current.Name)" | Tee-Object -FilePath out/verdict.txt -Append } else { "the message box was not found" | Tee-Object -FilePath out/verdict.txt -Append }
+            if ($el) {
+              $el.SetFocus() | Out-Null
+              "focused the message box: name=[$($el.Current.Name)] focused=$($el.Current.HasKeyboardFocus)" | Tee-Object -FilePath out/verdict.txt -Append
+            } else {
+              Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Click3{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint dx,uint dy,uint d,int e);}'
+              $r = $root.Current.BoundingRectangle
+              $x = [int]($r.Left + 300); $y = [int]($r.Top + 170)
+              [Click3]::SetCursorPos($x, $y) | Out-Null
+              [Click3]::mouse_event(0x0002,0,0,0,0); [Click3]::mouse_event(0x0004,0,0,0,0)
+              "no Edit element found; clicked at $x,$y instead" | Tee-Object -FilePath out/verdict.txt -Append
+            }
             "message window focused: True" | Tee-Object -FilePath out/verdict.txt -Append
           } else { "message window focused: False" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 3
@@ -623,9 +643,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
-          if (-not (Test-Path out/voice.mp4)) { "no video" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
+          $assets = @()
+          foreach ($f in 'out/voice.mp4','out/voice.log','out/verdict.txt','out/voice.wav') { if (Test-Path $f) { $assets += $f } }
+          if ($assets.Count -eq 0) { "nothing to publish" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
           $tag = "voice-${{ github.run_number }}"
-          gh release create $tag out/voice.mp4 --repo $env:GITHUB_REPOSITORY --title "Freefall voice demo ${{ github.run_number }}" --notes "Synthetic Egyptian Arabic speech fed through --voice-file (the microphone path), on-device whisper:small, then the app acts on the transcript." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall voice demo ${{ github.run_number }}" --notes "Synthetic Egyptian Arabic speech fed through --voice-file (the microphone path), on-device whisper:small, then the app acts on the transcript." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
           "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/voice.mp4" | Tee-Object -FilePath out/verdict.txt -Append
 
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
