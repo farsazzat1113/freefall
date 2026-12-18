@@ -209,7 +209,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           python -m pip install --disable-pip-version-check edge-tts 2>&1 | Select-Object -Last 2
-          $arabic = [char]0x646E + [char]0x0632 + [char]0x0651 + [char]0x0644 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0645 + [char]0x0644 + [char]0x0641 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0635 + [char]0x063A + [char]0x064A + [char]0x0631
+          $arabic = 'من فضلك نزّل الملف الصغير من الرابط'
           # The offline decider treats a sentence as addressed to the agent only
           # when it carries a known imperative or the name (decide/local.py,
           # IMPERATIVE), so the spoken line starts with the name.
@@ -265,7 +265,7 @@ jobs:
       - name: Start the recording and open the page
         shell: pwsh
         run: |
-          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 360 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/voice-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
+          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 190 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/voice-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
           (Get-Date).ToString('o') | Set-Content -LiteralPath out/recstart.txt -Encoding ascii
           $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
@@ -317,7 +317,7 @@ jobs:
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           "client on path: $((Get-Command freefall-windows.exe -ErrorAction SilentlyContinue).Source)" | Tee-Object -FilePath out/verdict.txt -Append
           $wav = (Resolve-Path out/voice.wav).Path
-          freefall run --voice-file $wav --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
+          freefall run --voice-file $wav --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --no-confirm --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
           "voice run exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           $tail = ((Get-Content out/voice.log -Tail 12) -join ' / ') -replace '%','%%' -replace "`r",' ' -replace "`n",' '
           Write-Host "::error title=voice log tail::$tail"
