@@ -145,9 +145,12 @@ jobs:
         shell: pwsh
         run: |
           $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
-          $msi = "clients/windows/packaging/out/Freefall-$version-x64.msi"
-          $p = Start-Process msiexec -ArgumentList "/i","$msi","/qn","/norestart","/l*v","out/msi-install.log" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "msiexec exited $($p.ExitCode)" }
+          # msiexec needs absolute paths; a relative one is refused as an invalid package.
+          $msi = (Resolve-Path "clients/windows/packaging/out/Freefall-$version-x64.msi").Path
+          $log = (Resolve-Path "out").Path + "/msi-install.log"
+          $p = Start-Process msiexec -ArgumentList "/i", $msi, "/qn", "/norestart", "/l*v", $log -Wait -PassThru
+          "msiexec exit code: $($p.ExitCode)" | Tee-Object -FilePath out/verdict.txt -Append
+          if ($p.ExitCode -ne 0) { throw "msiexec exited $($p.ExitCode), see out/msi-install.log" }
           $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
           if (-not (Test-Path -LiteralPath $exe)) { throw "the installed client is missing at $exe" }
           "installed client: $exe" | Tee-Object -FilePath out/verdict.txt -Append
