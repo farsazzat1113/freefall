@@ -85,9 +85,14 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Apply the input patch under test
+      - name: Reassemble and apply the input patch under test
         shell: bash
-        run: git apply --verbose fix-1-input.patch
+        run: |
+          # The patch is kept as .part files: a single 75 KB file did not get
+          # through the browser upload, and the parts reassemble byte for byte.
+          cat fix-1-input.patch.part00 fix-1-input.patch.part01 fix-1-input.patch.part02 > fix-1-input.patch
+          sha256sum fix-1-input.patch
+          git apply --verbose fix-1-input.patch
       - name: Compile the Windows e2e tests
         shell: pwsh
         working-directory: clients/windows
@@ -169,9 +174,14 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Apply the input patch under test
+      - name: Reassemble and apply the input patch under test
         shell: bash
-        run: git apply --verbose fix-1-input.patch
+        run: |
+          # The patch is kept as .part files: a single 75 KB file did not get
+          # through the browser upload, and the parts reassemble byte for byte.
+          cat fix-1-input.patch.part00 fix-1-input.patch.part01 fix-1-input.patch.part02 > fix-1-input.patch
+          sha256sum fix-1-input.patch
+          git apply --verbose fix-1-input.patch
       - name: ffmpeg (not on the Windows runner image by default)
         shell: pwsh
         run: |
