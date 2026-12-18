@@ -69,6 +69,7 @@ New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $cfgPath = Join-Path $cfgDir 'config.toml'
 @(
     "provider = `"$Provider`"",
+    "decider = `"gemini-decision`"",
     "stt = `"$SpeechModel`"",
     "stt_language = `"$SttLanguage`""
 ) | Set-Content -LiteralPath $cfgPath -Encoding utf8
