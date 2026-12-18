@@ -268,16 +268,13 @@ jobs:
         run: |
           $demo = $env:DEMO_DIR
           $uri = 'file:///' + (($demo -replace '\\','/')) + '/name.html'
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          if (-not (Test-Path -LiteralPath $edge)) { throw "Microsoft Edge is not installed on this runner" }
-          Start-Process $edge -ArgumentList "--new-window", $uri, "--start-maximized" | Out-Null
+          Start-Process $uri | Out-Null
           Start-Sleep -Seconds 8
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win2{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
           $b = $null
-          for ($i = 0; $i -lt 15 -and -not $b; $i++) {
+          for ($i = 0; $i -lt 20 -and -not $b; $i++) {
             $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Freefall demo*' } | Select-Object -First 1
             if (-not $b) { Start-Sleep -Seconds 3 }
           }
@@ -315,10 +312,7 @@ jobs:
         run: |
           $demo = $env:DEMO_DIR
           $uri = 'file:///' + (($demo -replace '\\','/')) + '/message.html'
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          if (-not (Test-Path -LiteralPath $edge)) { throw "Microsoft Edge is not installed on this runner" }
-          Start-Process $edge -ArgumentList "--new-window", $uri, "--start-maximized" | Out-Null
+          Start-Process $uri | Out-Null
           Start-Sleep -Seconds 8
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
@@ -600,7 +594,7 @@ jobs:
           $env:PATH = "$env:ProgramFiles\Freefall\bin;$env:PATH"
           "client on path: $((Get-Command freefall-windows.exe -ErrorAction SilentlyContinue).Source)" | Tee-Object -FilePath out/verdict.txt -Append
           $wav = (Resolve-Path out/voice.wav).Path
-          freefall run --voice-file $wav --stt whisper:small --stt-language ar --live --yes-live --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
+          freefall run --voice-file $wav --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
           "voice run exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           $tail = ((Get-Content out/voice.log -Tail 12) -join ' / ') -replace '%','%%' -replace "`r",' ' -replace "`n",' '
           Write-Host "::error title=voice log tail::$tail"
