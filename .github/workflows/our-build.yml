@@ -173,11 +173,14 @@ jobs:
           # timestamps, is the map from time to stage.
           "1/6 Freefall smoke: installing" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
           "stage 1/6: start $((Get-Date).ToString('HH:mm:ss'))" | Tee-Object -FilePath out/verdict.txt -Append
-          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","45","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
+          # cmd records ffmpeg's exit code in out/ffmpeg.exit: a crash leaves a
+          # truncated MP4, and the log alone did not tell the two apart.
+          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 45 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/smoke.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
+          $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
-          "recording started, ffmpeg pid $($ff.Id)" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 4
-          if ($ff.HasExited) { "ffmpeg exited at once with code $($ff.ExitCode); see out/ffmpeg.log" | Tee-Object -FilePath out/verdict.txt -Append }
+          "recording started, pid $($ff.Id)" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 5
+          if (Test-Path out/ffmpeg.exit) { "ffmpeg already exited with code $(Get-Content out/ffmpeg.exit)" | Tee-Object -FilePath out/verdict.txt -Append }
       - name: Open Notepad in front
         shell: pwsh
         run: |
@@ -251,11 +254,26 @@ jobs:
             $ffpid = Get-Content out/ffmpeg.pid
             "waiting for ffmpeg ($ffpid) to finalise the MP4" | Tee-Object -FilePath out/verdict.txt -Append
             $proc = Get-Process -Id $ffpid -ErrorAction SilentlyContinue
-            if ($proc) { $proc | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue }
-            if (Get-Process -Id $ffpid -ErrorAction SilentlyContinue) {
-              "ffmpeg still running after 90 s; stopping it, the file may be unplayable" | Tee-Object -FilePath out/verdict.txt -Append
-              Stop-Process -Id $ffpid -Force -ErrorAction SilentlyContinue
-            } else { "ffmpeg finished on its own" | Tee-Object -FilePath out/verdict.txt -Append }
+            if ($proc) {
+              $proc | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue
+              if (Get-Process -Id $ffpid -ErrorAction SilentlyContinue) {
+                "ffmpeg still running after 90 s; stopping it" | Tee-Object -FilePath out/verdict.txt -Append
+                Stop-Process -Id $ffpid -Force -ErrorAction SilentlyContinue
+              }
+            }
+            # Whether it finished or died matters: a crash leaves a truncated
+            # MP4 with no index, which is what every earlier recording was.
+            if (Test-Path out/ffmpeg.exit) {
+              "ffmpeg exit code: $(Get-Content out/ffmpeg.exit)" | Tee-Object -FilePath out/verdict.txt -Append
+            } else { "ffmpeg exit code: never recorded" | Tee-Object -FilePath out/verdict.txt -Append }
+            $log = @()
+            if (Test-Path out/ffmpeg.log) { $log = Get-Content out/ffmpeg.log -Tail 12 }
+            "ffmpeg log tail:" | Tee-Object -FilePath out/verdict.txt -Append
+            $log | Tee-Object -FilePath out/verdict.txt -Append
+            $tail = ($log -join ' ')
+            if ($tail -match 'Conversion failed|Error|error|Invalid|No such|failed') {
+              "ffmpeg reported an error; the recording is probably truncated" | Tee-Object -FilePath out/verdict.txt -Append
+            } else { "ffmpeg log shows no error" | Tee-Object -FilePath out/verdict.txt -Append }
           }
           Start-Sleep -Seconds 3
           if (Test-Path out/smoke.mp4) {
