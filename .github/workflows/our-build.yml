@@ -276,14 +276,20 @@ jobs:
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win2{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $found = $false
-          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($w.Current.Name -like '*Freefall demo - name field*') {
-              $h = [IntPtr]$w.Current.NativeWindowHandle
-              if ($h -ne [IntPtr]::Zero) { [Win2]::ShowWindow($h, 3) | Out-Null; [Win2]::SetForegroundWindow($h) | Out-Null; $found = $true }
-            }
-          }
-          "browser window focused: $found" | Tee-Object -FilePath out/verdict.txt -Append
+          $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Freefall demo*' } | Select-Object -First 1
+          "browser windows: $((Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle }) -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
+          if ($b) {
+            (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
+            Start-Sleep -Seconds 1
+            [Win2]::ShowWindow($b.MainWindowHandle, 3) | Out-Null
+            [Win2]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
+            Start-Sleep -Seconds 1
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($b.MainWindowHandle)
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'name')
+            $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            if ($el) { $el.SetFocus() | Out-Null; "focused the page field: $($el.Current.Name)" | Tee-Object -FilePath out/verdict.txt -Append } else { "the page field was not found" | Tee-Object -FilePath out/verdict.txt -Append }
+            "browser window focused: True" | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "browser window focused: False" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 3
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
           $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
@@ -303,14 +309,19 @@ jobs:
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win3{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $found = $false
-          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($w.Current.Name -like '*Freefall demo - message box*') {
-              $h = [IntPtr]$w.Current.NativeWindowHandle
-              if ($h -ne [IntPtr]::Zero) { [Win3]::ShowWindow($h, 3) | Out-Null; [Win3]::SetForegroundWindow($h) | Out-Null; $found = $true }
-            }
-          }
-          "message window focused: $found" | Tee-Object -FilePath out/verdict.txt -Append
+          $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*message box*' } | Select-Object -First 1
+          if ($b) {
+            (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
+            Start-Sleep -Seconds 1
+            [Win3]::ShowWindow($b.MainWindowHandle, 3) | Out-Null
+            [Win3]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
+            Start-Sleep -Seconds 1
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($b.MainWindowHandle)
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'message')
+            $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            if ($el) { $el.SetFocus() | Out-Null; "focused the message box: $($el.Current.Name)" | Tee-Object -FilePath out/verdict.txt -Append } else { "the message box was not found" | Tee-Object -FilePath out/verdict.txt -Append }
+            "message window focused: True" | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "message window focused: False" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 3
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
           $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
@@ -554,9 +565,13 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $ErrorActionPreference = 'Continue'
+          $env:PATH = "$env:ProgramFiles\Freefall\bin;$env:PATH"
+          "client on path: $((Get-Command freefall-windows.exe -ErrorAction SilentlyContinue).Source)" | Tee-Object -FilePath out/verdict.txt -Append
           $wav = (Resolve-Path out/voice.wav).Path
           freefall run --voice-file $wav --stt whisper:small --stt-language ar --live --yes-live --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
           "voice run exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          $tail = ((Get-Content out/voice.log -Tail 12) -join ' / ') -replace '%','%%' -replace "`r",' ' -replace "`n",' '
+          Write-Host "::error title=voice log tail::$tail"
           Get-Content out/voice.log | Select-Object -First 40 | Tee-Object -FilePath out/verdict.txt -Append
           Start-Sleep -Seconds 5
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
