@@ -30,6 +30,37 @@ the pinned toolchains and the pinned dependencies are upstream's.
 None yet. Every change we make from here is listed in this section, with the
 file, what it does and why, so the diff against upstream stays readable.
 
+## The Windows smoke job
+
+`windows-smoke` in the same workflow installs the MSI on a windows-latest
+runner and then uses the installed client, not a build tree:
+
+1. Installs ffmpeg (the Windows runner image does not carry it).
+2. Builds and installs the MSI with msiexec, then writes
+   `%USERPROFILE%\.config\freefall\config.toml` with
+   `provider = "gemini:gemini-3.1-flash-lite"`, the model id upstream's own
+   `cli.py` uses for the gemini vendor.
+3. Records the desktop with ffmpeg `gdigrab` to `out/smoke.mp4`.
+4. Opens Notepad and gives the installed `freefall-windows.exe` one small
+   task: `--text "type the words: hello from freefall" --mode background
+   --private notepad --seconds 90`.
+5. Reads Notepad back through UI Automation and writes a verdict line, so a
+   silent no-op is reported as one (public issue #1966) instead of looking
+   like success.
+6. Uploads the video, the client log, the MSI install log and the verdict as
+   the `freefall-windows-smoke` artifact, and prints the verdict into the run
+   summary.
+
+The model key comes from the repository secret `GEMINI_API_KEY` at run time.
+It is never written to the tree, to this file or to a log; without the secret
+the task step says so and skips itself.
+
+Three things had to be fixed to get this far, all inside the workflow, none in
+upstream code: ffmpeg is not on the Windows runner image (installed with
+choco); msiexec refuses a relative package path (resolved to an absolute one);
+and a single long PowerShell step hid where it failed (split into one step per
+stage, with the verdict printed even when a stage fails).
+
 ## History of this fork
 
 - 2026-12-18: forked from upstream `main`. Added `OUR-BUILD.md` and
