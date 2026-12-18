@@ -182,14 +182,7 @@ jobs:
           "2/6 Opening Notepad" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
           $np = Start-Process notepad -PassThru
           $np.Id | Out-File -Encoding ascii out/notepad.pid
-          Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class Win {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-}
-"@
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
           Start-Sleep -Seconds 3
           $np.Refresh()
           [Win]::ShowWindow($np.MainWindowHandle, 3) | Out-Null
