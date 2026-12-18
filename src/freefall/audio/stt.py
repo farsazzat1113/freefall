@@ -32,6 +32,7 @@ import httpx
 
 from ..config import Config, split_spec
 from ..providers._http import _safe_error_text, client
+from .cues import resolve as _resolve_names
 from .local_speech import LocalSpeechError, LocalTranscription, is_local
 
 LOCAL_VENDOR = "whisper-local"
@@ -97,6 +98,22 @@ def missing_key(stt: object) -> bool:
     Local, scripted and keyless backends have no key to miss. The backends'
     own transcribe() checks the same `key_missing`, so the two never disagree."""
     return getattr(stt, "key_missing", False) is True
+
+
+class CueAwareSTT:
+    """A speech model on this computer, with the names it mishears repaired.
+
+    Only a name that follows an explicit cue word (موقع, مستودع, صفحة, site,
+    repo) is repaired, and only for forms that are not ordinary Arabic words:
+    audio/cues.py holds the rule and the tests that keep it narrow.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.name = getattr(inner, "name", "")
+
+    async def transcribe(self, pcm: bytes, rate: int) -> str:
+        return _resolve_names(await self._inner.transcribe(pcm, rate))
 
 
 class STT(Protocol):
@@ -424,13 +441,13 @@ def make_stt(spec: str, config: Config) -> STT:
     if vendor == "off":
         return OffSTT()
     if vendor == LOCAL_VENDOR:
-        return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language)
+        return CueAwareSTT(LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language))
     if vendor in {"openai", "groq", "openai-compatible"}:
         return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if is_local(spec):
-        return LocalTranscription(spec, normalize_language(language))
+        return CueAwareSTT(LocalTranscription(spec, normalize_language(language)))
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
     raise ValueError(f"unknown STT {spec!r}")
