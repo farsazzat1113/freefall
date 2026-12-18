@@ -70,6 +70,28 @@ jobs:
           ) | Set-Content -LiteralPath (Join-Path $dir "config.toml") -Encoding utf8
           if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) { throw "no GEMINI_API_KEY" }
           "key present (value never printed)" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: The demo folder, and the rule the planner reads
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          # A disposable folder of our own, inside the runner's user temp. The
+          # real temp folder is left alone, and a sibling file proves it.
+          $demo = Join-Path $env:TEMP 'freefall-demo-cleanup'
+          Remove-Item -LiteralPath $demo -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $demo | Out-Null
+          foreach ($i in 1..3) { Set-Content -LiteralPath (Join-Path $demo "old$i.tmp") -Value "disposable sample $i" -Encoding ascii }
+          Set-Content -LiteralPath (Join-Path $env:TEMP 'freefall-keepme.txt') -Value 'this file must survive' -Encoding ascii
+          $demo | Out-File -Encoding utf8 out/demo-path.txt
+          "demo folder: $demo" | Tee-Object -FilePath out/verdict.txt -Append
+          "before: $(((Get-ChildItem -LiteralPath $demo -File).Name) -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
+          "temp files before: $((Get-ChildItem -LiteralPath $env:TEMP -File).Count)" | Tee-Object -FilePath out/verdict.txt -Append
+          # Spoken words and explanations in Egyptian Arabic; code and file names
+          # in English, untouched. The script may only touch this one folder.
+          $rule = "Write code and file names in English exactly as Python expects them; never translate syntax or names; explain in Egyptian Arabic. The only folder to clean is $demo. Write a Python script that prints the regular files directly inside that folder (a preview, deleting nothing). It must delete those files only when it is run with the single argument --apply; with no arguments it must print the preview and stop. Never follow links or junctions, never recurse into subfolders, never touch anything outside that folder, no elevation."
+          freefall notes add notepad $rule 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          freefall notes add "Windows Terminal" $rule 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          freefall notes list 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+
       - name: The page with the small file, and the four spoken lines
         shell: pwsh
         run: |
@@ -96,7 +118,7 @@ jobs:
             ffmpeg -y -i "out/name$i.mp3" -i "out/body$i.mp3" -filter_complex "[0:a]aresample=16000[a0];[1:a]aresample=16000[a1];[a0][a1]concat=n=2:v=0:a=1" -ac 1 -acodec pcm_s16le "out/cmd$i.wav" 2>&1 | Select-Object -Last 1
             "line $i -> cmd$i.wav $((Get-Item "out/cmd$i.wav").Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
           }
-      - name: Start recording and open GitHub
+      - name: Start recording and show the demo folder
         shell: pwsh
         run: |
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinMin{[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("kernel32.dll")]public static extern IntPtr GetConsoleWindow();}'
@@ -105,11 +127,10 @@ jobs:
           $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
           Start-Sleep -Seconds 6
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          Start-Process $edge -ArgumentList "--new-window","https://github.com","--start-maximized" | Out-Null
-          Start-Sleep -Seconds 10
-          "recording started, github.com open" | Tee-Object -FilePath out/verdict.txt -Append
+          $demo = (Get-Content out/demo-path.txt -Raw).Trim()
+          Start-Process explorer.exe $demo | Out-Null
+          Start-Sleep -Seconds 8
+          "recording started, the demo folder is on screen: $demo" | Tee-Object -FilePath out/verdict.txt -Append
       - name: The four commands, one after another
         shell: pwsh
         run: |
@@ -149,6 +170,22 @@ jobs:
           }
           $dl = Join-Path $env:USERPROFILE 'Downloads'
           Get-ChildItem -LiteralPath $dl -Force -ErrorAction SilentlyContinue | ForEach-Object { "downloads: $($_.Name) $($_.Length) bytes" } | Tee-Object -FilePath out/verdict.txt -Append
+          $demo = (Get-Content out/demo-path.txt -Raw).Trim()
+          $desk = Join-Path $env:USERPROFILE 'Desktop'
+          "desktop before the guarded run:" | Tee-Object -FilePath out/verdict.txt -Append
+          Get-ChildItem -LiteralPath $desk -File -ErrorAction SilentlyContinue | ForEach-Object { "  desktop: $($_.Name) $($_.Length) bytes" } | Tee-Object -FilePath out/verdict.txt -Append
+          $script = Get-ChildItem -LiteralPath $desk -Filter *.py -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($script) {
+            "--- the script the app wrote: $($script.Name)" | Tee-Object -FilePath out/verdict.txt -Append
+            Get-Content -LiteralPath $script.FullName | Tee-Object -FilePath out/verdict.txt -Append
+            "--- guarded preview (no arguments)" | Tee-Object -FilePath out/verdict.txt -Append
+            python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --summary out/guard-preview.json 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+            "--- guarded apply (--apply)" | Tee-Object -FilePath out/verdict.txt -Append
+            python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --summary out/guard-apply.json -- --apply 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "no .py on the Desktop: the app did not save a script" | Tee-Object -FilePath out/verdict.txt -Append }
+          "after: $(((Get-ChildItem -LiteralPath $demo -Force -ErrorAction SilentlyContinue).Name) -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
+          "kept file still there: $(Test-Path -LiteralPath (Join-Path $env:TEMP 'freefall-keepme.txt'))" | Tee-Object -FilePath out/verdict.txt -Append
+          "temp files after: $((Get-ChildItem -LiteralPath $env:TEMP -File).Count)" | Tee-Object -FilePath out/verdict.txt -Append
           if (Test-Path out/httpserver.pid) { Stop-Process -Id (Get-Content out/httpserver.pid) -Force -ErrorAction SilentlyContinue }
       - name: Verdict
         if: always()
