@@ -19,7 +19,7 @@ copy. It is a copy, not a rewrite, and it stays honest about where it came from.
 
 | File | What it does |
 | --- | --- |
-| `.github/workflows/our-build.yml` | Builds the three installable files on GitHub's public runners and keeps each one as a downloadable artifact: the macOS DMG (`scripts/build_dmg.sh`), the Windows MSI (`clients/windows/packaging/build-msi.ps1`), the Linux AppImage (`clients/linux/packaging/build-appimage.sh`). |
+| `.github/workflows/our-build.yml` | Builds the installable files on GitHub's public runners and keeps each one as a downloadable artifact: the Windows MSI (`clients/windows/packaging/build-msi.ps1`) and the Linux AppImage (`clients/linux/packaging/build-appimage.sh`). The Mac app (`scripts/build_dmg.sh`) is paused for now and kept commented out in the same file: Windows is the machine we build for. The Windows job also runs upstream's own checks after building - `scripts/ci/check_msi.py tables` and `clients/windows/packaging/check-msi.ps1` - which install the MSI on the runner, check the Start menu entry, PATH and the installed brain, then remove it. |
 | `OUR-BUILD.md` | This file: where the code comes from and every change we make to it. |
 
 Nothing else in the tree was changed to make the build work: the build scripts,
@@ -29,6 +29,18 @@ the pinned toolchains and the pinned dependencies are upstream's.
 
 None yet. Every change we make from here is listed in this section, with the
 file, what it does and why, so the diff against upstream stays readable.
+
+## History of this fork
+
+- 2026-12-18: forked from upstream `main`. Added `OUR-BUILD.md` and
+  `.github/workflows/our-build.yml`. First build: Windows MSI (29.1 MB) and
+  Linux AppImage (73.5 MB) both built from upstream's scripts, unmodified, on
+  the free public runners. Upstream's CI and CodeQL/Scorecard workflows were
+  left enabled by GitHub on the fork; the CI runs were cancelled because GitHub
+  serialises runs here and they were holding the queue.
+- 2026-12-18: macOS job paused (Windows first). Added the MSI install check to
+  the Windows job so a build only counts as good when the package actually
+  installs.
 
 ## How to run the build
 
