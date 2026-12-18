@@ -270,7 +270,7 @@ jobs:
           $uri = 'file:///' + (($demo -replace '\\','/')) + '/name.html'
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
+          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage,msEdgeFirstRunExperience", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
           Start-Sleep -Seconds 8
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
@@ -316,7 +316,7 @@ jobs:
           $uri = 'file:///' + (($demo -replace '\\','/')) + '/message.html'
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
+          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage,msEdgeFirstRunExperience", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
           Start-Sleep -Seconds 8
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
