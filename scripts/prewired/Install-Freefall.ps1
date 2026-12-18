@@ -70,11 +70,21 @@ Say 'writing the config'
 $cfgDir = Join-Path $env:USERPROFILE '.config\freefall'
 New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $cfgPath = Join-Path $cfgDir 'config.toml'
+# Speed first, on purpose:
+#  - whisper:small is the only on-device model that knows Arabic. The faster
+#    on-device models (parakeet:v3, canary:180m-flash) are English/European
+#    only, so with Arabic they would be fast and wrong.
+#  - stt_early starts transcribing while the person is still finishing the
+#    sentence, so most of the wait is gone by the time they stop.
+#  - stt_language is fixed to Arabic: no language detection pass.
+#  - gemini-3.1-flash-lite is the fastest Gemini planner; gemini-decision is a
+#    small model that answers the yes/no "was that for me" question.
 @(
     "provider = `"$Provider`"",
     "decider = `"gemini-decision`"",
     "stt = `"$SpeechModel`"",
-    "stt_language = `"$SttLanguage`""
+    "stt_language = `"$SttLanguage`"",
+    "stt_early = `"on`""
 ) | Set-Content -LiteralPath $cfgPath -Encoding utf8
 Say "config written to $cfgPath"
 
