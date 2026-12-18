@@ -212,6 +212,11 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          # A native command writing to stderr must not fail this step: pwsh
+          # turns that into a terminating error otherwise, which is what ended
+          # the previous run right after the recording.
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
           "4/6 Reading Notepad back" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
           Start-Sleep -Seconds 4
           $typed = "<not read>"
@@ -244,12 +249,18 @@ jobs:
           if (Test-Path out/smoke.mp4) {
             "video: $((Get-Item out/smoke.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
             "ffprobe:" | Tee-Object -FilePath out/verdict.txt -Append
-            (ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 out/smoke.mp4 2>&1) |
-              Tee-Object -FilePath out/verdict.txt -Append
-            $black = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf blackframe=amount=98:threshold=32 -f null - 2>&1 | Select-String 'blackframe')
-            "frames flagged mostly black: $($black.Count)" | Tee-Object -FilePath out/verdict.txt -Append
-            $scenes = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf "select='gt(scene,0.02)',showinfo" -f null - 2>&1 | Select-String 'pts_time')
-            "scene changes detected: $($scenes.Count)" | Tee-Object -FilePath out/verdict.txt -Append
+            try {
+              (ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 out/smoke.mp4 2>&1) |
+                Tee-Object -FilePath out/verdict.txt -Append
+            } catch { "ffprobe failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
+            try {
+              $black = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf blackframe=amount=98:threshold=32 -f null - 2>&1 | Select-String 'blackframe')
+              "frames flagged mostly black: $($black.Count)" | Tee-Object -FilePath out/verdict.txt -Append
+            } catch { "blackframe measurement failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
+            try {
+              $scenes = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf "select='gt(scene,0.02)',showinfo" -f null - 2>&1 | Select-String 'pts_time')
+              "scene changes detected: $($scenes.Count)" | Tee-Object -FilePath out/verdict.txt -Append
+            } catch { "scene measurement failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
           } else { "video: not produced" | Tee-Object -FilePath out/verdict.txt -Append }
       - name: Show the verdict on the run page
         if: always()
@@ -276,6 +287,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
           if (-not (Test-Path out/smoke.mp4)) {
             "no video to publish" | Tee-Object -FilePath out/verdict.txt -Append
             "no video to publish" >> $env:GITHUB_STEP_SUMMARY
@@ -283,8 +296,9 @@ jobs:
           }
           $tag = "smoke-${{ github.run_number }}"
           $notes = "Windows smoke recording from run ${{ github.run_number }}: the installed MSI, Notepad opened, one task given to the installed client, and Notepad read back. Logs and the verdict are in the run's artifact."
-          gh release create $tag out/smoke.mp4 --title "Freefall Windows smoke ${{ github.run_number }}" --notes $notes
-          if ($LASTEXITCODE -ne 0) { "gh release create failed: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append }
+          gh release create $tag out/smoke.mp4 --title "Freefall Windows smoke ${{ github.run_number }}" --notes $notes 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          "gh exit code: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          if ($LASTEXITCODE -ne 0) { "gh release create failed" | Tee-Object -FilePath out/verdict.txt -Append }
           $url = "https://github.com/${{ github.repository }}/releases/download/$tag/smoke.mp4"
           "video URL: $url" | Tee-Object -FilePath out/verdict.txt -Append
           "video URL: $url" >> $env:GITHUB_STEP_SUMMARY
