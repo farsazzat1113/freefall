@@ -106,6 +106,8 @@ jobs:
     name: windows-smoke
     runs-on: windows-latest
     timeout-minutes: 45
+    permissions:
+      contents: write       # publish the recording as a release asset
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
@@ -166,8 +168,10 @@ jobs:
         shell: pwsh
         run: |
           # drawtext reads the caption file every frame (reload=1), so each
-          # stage below just rewrites out/caption.txt.
-          "drawtext=fontfile='C\:/Windows/Fonts/arial.ttf':textfile=out/caption.txt:reload=1:fontcolor=white:fontsize=30:box=1:boxcolor=black@0.65:boxborderw=12:x=30:y=30" |
+          # stage below just rewrites out/caption.txt. The font is copied next
+          # to the filter so no drive letter (and its escaping) is involved.
+          Copy-Item -LiteralPath "C:/Windows/Fonts/arial.ttf" -Destination out/arial.ttf
+          "drawtext=fontfile=arial.ttf:textfile=out/caption.txt:reload=1:fontcolor=white:fontsize=30:box=1:boxcolor=black@0.65:boxborderw=12:x=30:y=30" |
             Set-Content -LiteralPath out/filters.txt -Encoding ascii
           "1/6 Freefall smoke: installing" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
           "stage 1/6: start" | Tee-Object -FilePath out/verdict.txt -Append
@@ -200,7 +204,7 @@ jobs:
           } else {
             "3/6 Freefall is typing into Notepad" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
             "stage 3/6: the task" | Tee-Object -FilePath out/verdict.txt -Append
-            $out = & $exe --text "type the words: hello from freefall" --mode background --private notepad --seconds 90 2>&1
+            $out = & $exe --text "type the words: hello from freefall" --mode background --private notepad --yes --seconds 90 2>&1
             $code = $LASTEXITCODE
             $out | Out-File -Encoding utf8 out/task.log
             "client exit code: $code" | Tee-Object -FilePath out/verdict.txt -Append
@@ -268,6 +272,24 @@ jobs:
           path: out/
           if-no-files-found: warn
           retention-days: 7
+      - name: Publish the recording as a release asset (direct URL, no sign-in)
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (-not (Test-Path out/smoke.mp4)) {
+            "no video to publish" | Tee-Object -FilePath out/verdict.txt -Append
+            "no video to publish" >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          $tag = "smoke-${{ github.run_number }}"
+          $notes = "Windows smoke recording from run ${{ github.run_number }}: the installed MSI, Notepad opened, one task given to the installed client, and Notepad read back. Logs and the verdict are in the run's artifact."
+          gh release create $tag out/smoke.mp4 --title "Freefall Windows smoke ${{ github.run_number }}" --notes $notes
+          if ($LASTEXITCODE -ne 0) { "gh release create failed: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append }
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/smoke.mp4"
+          "video URL: $url" | Tee-Object -FilePath out/verdict.txt -Append
+          "video URL: $url" >> $env:GITHUB_STEP_SUMMARY
 
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
 # uncomment this job (it is upstream's own DMG script, ad-hoc signed).
