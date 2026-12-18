@@ -48,8 +48,6 @@ jobs:
         run: |
           $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
           $msi = "clients/windows/packaging/out/Freefall-$version-x64.msi"
-          # Upstream's own checks: the package tables (launchers, Start menu
-          # entry, PATH, setup pages) and then a real install and removal.
           python -I scripts/ci/check_msi.py tables $msi
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi -Version $version
@@ -100,12 +98,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Install the real MSI on the runner, then give the installed client a small
-  # task in Notepad while ffmpeg records the desktop, and read Notepad back to
-  # say whether anything was really typed. The video and the log are uploaded
-  # either way: a silent no-op (public #1966) is a result too. The steps are
-  # split so a failure names itself, and every step writes to out/verdict.txt,
-  # which the last step prints into the run summary.
+  # Install the real MSI on the runner, give the installed client one small task
+  # in Notepad while ffmpeg records the desktop with a caption per stage, then
+  # read Notepad back and measure the recording. Everything is uploaded either
+  # way: a silent no-op (public #1966) is a result too.
   windows-smoke:
     name: windows-smoke
     runs-on: windows-latest
@@ -136,6 +132,9 @@ jobs:
             "ffmpeg installed" | Tee-Object -FilePath out/verdict.txt
           }
           "pwsh $($PSVersionTable.PSVersion), ffmpeg at $((Get-Command ffmpeg).Source)" | Tee-Object -FilePath out/verdict.txt -Append
+          Add-Type -AssemblyName System.Windows.Forms
+          "screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)x$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)" |
+            Tee-Object -FilePath out/verdict.txt -Append
       - name: Build the MSI
         shell: pwsh
         run: |
@@ -159,28 +158,46 @@ jobs:
           'provider = "gemini:gemini-3.1-flash-lite"' | Set-Content -LiteralPath (Join-Path $dir "config.toml") -Encoding ascii
           "config: $(Join-Path $dir 'config.toml')" | Tee-Object -FilePath out/verdict.txt -Append
           if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
-            "GEMINI_API_KEY is not set on this repository: the task below is skipped, so this run proves the install and the recording, not a model task." |
-              Tee-Object -FilePath out/verdict.txt -Append
+            "GEMINI_API_KEY is not set on this repository: the task below is skipped." | Tee-Object -FilePath out/verdict.txt -Append
           } else {
             "GEMINI_API_KEY is present (value never printed)." | Tee-Object -FilePath out/verdict.txt -Append
           }
-      - name: Start recording the desktop
+      - name: Start recording the desktop with a caption bar
         shell: pwsh
         run: |
-          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","240","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
+          # drawtext reads the caption file every frame (reload=1), so each
+          # stage below just rewrites out/caption.txt.
+          "drawtext=fontfile='C\:/Windows/Fonts/arial.ttf':textfile=out/caption.txt:reload=1:fontcolor=white:fontsize=30:box=1:boxcolor=black@0.65:boxborderw=12:x=30:y=30" |
+            Set-Content -LiteralPath out/filters.txt -Encoding ascii
+          "1/6 Freefall smoke: installing" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
+          "stage 1/6: start" | Tee-Object -FilePath out/verdict.txt -Append
+          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","300","-filter_script:v","out/filters.txt","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
           "recording started, ffmpeg pid $($ff.Id)" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 3
-          if ($ff.HasExited) {
-            "ffmpeg exited at once with code $($ff.ExitCode); see out/ffmpeg.log" | Tee-Object -FilePath out/verdict.txt -Append
-          }
-      - name: Open Notepad
+          Start-Sleep -Seconds 4
+          if ($ff.HasExited) { "ffmpeg exited at once with code $($ff.ExitCode); see out/ffmpeg.log" | Tee-Object -FilePath out/verdict.txt -Append }
+      - name: Open Notepad in front
         shell: pwsh
         run: |
+          "2/6 Opening Notepad" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
           $np = Start-Process notepad -PassThru
           $np.Id | Out-File -Encoding ascii out/notepad.pid
-          "notepad pid $($np.Id)" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 4
+          Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class Win {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+}
+"@
+          Start-Sleep -Seconds 3
+          $np.Refresh()
+          [Win]::ShowWindow($np.MainWindowHandle, 3) | Out-Null
+          [Win]::SetForegroundWindow($np.MainWindowHandle) | Out-Null
+          "notepad pid $($np.Id), maximized and in front" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 3
+          Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle |
+            Format-Table -AutoSize | Out-String | Tee-Object -FilePath out/verdict.txt -Append
       - name: Give the installed app one small task
         shell: pwsh
         run: |
@@ -188,17 +205,20 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
             "task not run: no GEMINI_API_KEY on this repository" | Tee-Object -FilePath out/verdict.txt -Append
           } else {
+            "3/6 Freefall is typing into Notepad" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
+            "stage 3/6: the task" | Tee-Object -FilePath out/verdict.txt -Append
             $out = & $exe --text "type the words: hello from freefall" --mode background --private notepad --seconds 90 2>&1
             $code = $LASTEXITCODE
             $out | Out-File -Encoding utf8 out/task.log
             "client exit code: $code" | Tee-Object -FilePath out/verdict.txt -Append
             $out | Select-Object -First 40 | ForEach-Object { "client said: $_" } | Tee-Object -FilePath out/verdict.txt -Append
           }
-      - name: Read Notepad back and stop the recording
+      - name: Read Notepad back and measure the recording
         if: always()
         shell: pwsh
         run: |
-          Start-Sleep -Seconds 5
+          "4/6 Reading Notepad back" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
+          Start-Sleep -Seconds 4
           $typed = "<not read>"
           try {
             Add-Type -AssemblyName UIAutomationClient
@@ -220,12 +240,22 @@ jobs:
           } else {
             "RESULT: nothing was typed into Notepad (public issue #1966 if the client still reported ok)." | Tee-Object -FilePath out/verdict.txt -Append
           }
+          "5/6 Stopping the recording" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
+          Start-Sleep -Seconds 3
           if (Test-Path out/notepad.pid) { Stop-Process -Id (Get-Content out/notepad.pid) -Force -ErrorAction SilentlyContinue }
           Start-Sleep -Seconds 2
           if (Test-Path out/ffmpeg.pid) { Stop-Process -Id (Get-Content out/ffmpeg.pid) -Force -ErrorAction SilentlyContinue }
-          Start-Sleep -Seconds 2
-          if (Test-Path out/smoke.mp4) { "video: $((Get-Item out/smoke.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append }
-          else { "video: not produced" | Tee-Object -FilePath out/verdict.txt -Append }
+          Start-Sleep -Seconds 3
+          if (Test-Path out/smoke.mp4) {
+            "video: $((Get-Item out/smoke.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+            "ffprobe:" | Tee-Object -FilePath out/verdict.txt -Append
+            (ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 out/smoke.mp4 2>&1) |
+              Tee-Object -FilePath out/verdict.txt -Append
+            $black = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf blackframe=amount=98:threshold=32 -f null - 2>&1 | Select-String 'blackframe')
+            "frames flagged mostly black: $($black.Count)" | Tee-Object -FilePath out/verdict.txt -Append
+            $scenes = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf "select='gt(scene,0.02)',showinfo" -f null - 2>&1 | Select-String 'pts_time')
+            "scene changes detected: $($scenes.Count)" | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "video: not produced" | Tee-Object -FilePath out/verdict.txt -Append }
       - name: Show the verdict on the run page
         if: always()
         shell: pwsh
@@ -237,7 +267,7 @@ jobs:
             "no verdict file was written" >> $env:GITHUB_STEP_SUMMARY
           }
           if (Test-Path out/task.log) { "--- client log ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/task.log >> $env:GITHUB_STEP_SUMMARY }
-          if (Test-Path out/ffmpeg.log) { "--- ffmpeg ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/ffmpeg.log -Tail 20 >> $env:GITHUB_STEP_SUMMARY }
+          if (Test-Path out/ffmpeg.log) { "--- ffmpeg ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/ffmpeg.log -Tail 15 >> $env:GITHUB_STEP_SUMMARY }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
