@@ -173,7 +173,7 @@ jobs:
           # timestamps, is the map from time to stage.
           "1/6 Freefall smoke: installing" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
           "stage 1/6: start $((Get-Date).ToString('HH:mm:ss'))" | Tee-Object -FilePath out/verdict.txt -Append
-          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","300","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
+          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","45","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
           "recording started, ffmpeg pid $($ff.Id)" | Tee-Object -FilePath out/verdict.txt -Append
           Start-Sleep -Seconds 4
@@ -244,14 +244,28 @@ jobs:
           Start-Sleep -Seconds 3
           if (Test-Path out/notepad.pid) { Stop-Process -Id (Get-Content out/notepad.pid) -Force -ErrorAction SilentlyContinue }
           Start-Sleep -Seconds 2
-          if (Test-Path out/ffmpeg.pid) { Stop-Process -Id (Get-Content out/ffmpeg.pid) -Force -ErrorAction SilentlyContinue }
+          # Let ffmpeg finish its own -t window: killing it with -Force leaves
+          # an MP4 with no moov atom, which no player can open (every earlier
+          # smoke.mp4 was exactly 262,192 bytes for that reason).
+          if (Test-Path out/ffmpeg.pid) {
+            $ffpid = Get-Content out/ffmpeg.pid
+            "waiting for ffmpeg ($ffpid) to finalise the MP4" | Tee-Object -FilePath out/verdict.txt -Append
+            $proc = Get-Process -Id $ffpid -ErrorAction SilentlyContinue
+            if ($proc) { $proc | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue }
+            if (Get-Process -Id $ffpid -ErrorAction SilentlyContinue) {
+              "ffmpeg still running after 90 s; stopping it, the file may be unplayable" | Tee-Object -FilePath out/verdict.txt -Append
+              Stop-Process -Id $ffpid -Force -ErrorAction SilentlyContinue
+            } else { "ffmpeg finished on its own" | Tee-Object -FilePath out/verdict.txt -Append }
+          }
           Start-Sleep -Seconds 3
           if (Test-Path out/smoke.mp4) {
             "video: $((Get-Item out/smoke.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
             "ffprobe:" | Tee-Object -FilePath out/verdict.txt -Append
             try {
-              (ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 out/smoke.mp4 2>&1) |
-                Tee-Object -FilePath out/verdict.txt -Append
+              $probe = (ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 out/smoke.mp4 2>&1)
+              $probe | Tee-Object -FilePath out/verdict.txt -Append
+              if ($probe -match 'width=') { "playable: yes" | Tee-Object -FilePath out/verdict.txt -Append }
+              else { "playable: NO, the MP4 has no usable index" | Tee-Object -FilePath out/verdict.txt -Append }
             } catch { "ffprobe failed: $($_.Exception.Message)" | Tee-Object -FilePath out/verdict.txt -Append }
             try {
               $black = @(ffmpeg -hide_banner -i out/smoke.mp4 -vf blackframe=amount=98:threshold=32 -f null - 2>&1 | Select-String 'blackframe')
@@ -292,6 +306,13 @@ jobs:
           if (-not (Test-Path out/smoke.mp4)) {
             "no video to publish" | Tee-Object -FilePath out/verdict.txt -Append
             "no video to publish" >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          # Only publish a file a player can open.
+          $dur = (ffprobe -v error -show_entries format=duration -of csv=p=0 out/smoke.mp4 2>&1)
+          if ($dur -notmatch '^[0-9]') {
+            "video is not playable ($dur); not publishing" | Tee-Object -FilePath out/verdict.txt -Append
+            "video is not playable; not publishing" >> $env:GITHUB_STEP_SUMMARY
             exit 0
           }
           $tag = "smoke-${{ github.run_number }}"
