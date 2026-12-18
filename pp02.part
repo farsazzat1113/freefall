@@ -1,0 +1,74 @@
+rg(&file)
++            .spawn()
++            .expect("start real Notepad"),
++    );
++    let pid = notepad.0.id();
++    let target = loop {
++        if let Some(start_time) = win::probe::start_time(pid) {
++            break TargetBinding { pid, start_time };
++        }
++        std::thread::sleep(Duration::from_millis(50));
++    };
++    let other = fixture();
++    let other_top = win::probe::windows()
++        .into_iter()
++        .find(|(_, w)| w.owner.pid == other.pid && w.on_screen)
++        .map(|(h, _)| win::probe::hwnd(h))
++        .expect("foreground test window");
++    // Put a different application in front; Notepad must remain a background target.
++    unsafe {
++        let _ = SetForegroundWindow(other_top);
++    }
++    let deadline = Instant::now() + Duration::from_secs(10);
++    while unsafe { win::probe::pid_of(GetForegroundWindow()) } != other.pid {
++        assert!(Instant::now() < deadline, "could not put the test window in front");
++        std::thread::sleep(Duration::from_millis(50));
++    }
++
++    let mut b = win::backends(Some(target), true).unwrap();
++    let expected = "strict notepad ✓ 😀";
++    let deadline = Instant::now() + Duration::from_secs(10);
++    loop {
++        if let Some(text) = notepad_text(target) {
++            assert!(
++                text.trim_matches(['\r', '\n']).is_empty(),
++                "the test Notepad document was not empty: {text:?}"
++            );
++            break;
++        }
++        assert!(Instant::now() < deadline, "Notepad UIA document did not appear");
++        std::thread::sleep(Duration::from_millis(100));
++    }
++    let bounds = b.capture.display_bounds(1).expect("primary display bounds");
++    let region = [bounds[0], bounds[1], bounds[2], bounds[3]];
++    let frame = [bounds[2] as u32, bounds[3] as u32];
++    let nodes = b.ax.tree(target, region, frame).expect("Notepad UIA tree");
++    let (table, _) = privacy::element_table(&nodes, target, frame);
++    let field = table
++        .iter()
++        .find(|e| e.role == "document")
++        .or_else(|| table.iter().find(|e| e.role == "field"))
++        .cloned()
++        .expect("Notepad editable document in the UIA element table");
++    let foreground = unsafe { GetForegroundWindow() };
++    let via =
++        b.ax.act(target, &field, &AxAction::Insert(expected.into()))
++            .expect("background Notepad insertion");
++    assert_eq!(via, "ax-insert", "the classic-edit message path was not used");
++    let deadline = Instant::now() + Duration::from_secs(15);
++    loop {
++        let actual = notepad_text(target).unwrap_or_default().replace("\r\n", "\n");
++        if actual == expected {
++            break;
++        }
++        assert!(Instant::now() < deadline, "Notepad contents did not match: {actual:?}");
++        std::thread::sleep(Duration::from_millis(100));
++    }
++    assert_eq!(
++        unsafe { win::probe::pid_of(GetForegroundWindow()) },
++        win::probe::pid_of(foreground),
++        "background typing changed the foreground window"
++    );
++    drop(notepad);
++    let _ = std::fs::remove_file(file);
++}

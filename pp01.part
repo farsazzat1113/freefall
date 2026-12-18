@@ -1,0 +1,877 @@
+ssId().ok()? as u32;
++            if pid != target.pid || probe::start_time(pid) != Some(target.start_time) {
++                return None;
++            }
++            if is_password_or_under(uia, &self.element, pid) {
++                return None;
++            }
++        }
++        match self.source {
++            TextSource::TextPattern => {
++                // SAFETY: read-only pattern query on the previously verified element.
++                let tp = unsafe {
++                    self.element
++                        .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
++                }
++                .ok()?;
++                read_text_pattern(&tp).map(|(text, _, _)| text)
++            }
++            TextSource::ValuePattern => read_value_pattern(&self.element),
++        }
+     }
+ }
+ 
+@@ -84,106 +300,202 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
+     unsafe { PostMessageW(Some(h), msg, WPARAM(wparam), LPARAM(lparam)) }.map_err(err("post"))
+ }
+ 
+-fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
+-    let msgs = background::messages(events)?;
+-    let mut focus: Option<HWND> = None;
+-    for m in msgs {
+-        match m {
+-            Msg::Mouse { msg, x, y, wparam } => {
+-                let screen = POINT {
+-                    x: x.floor() as i32,
+-                    y: y.floor() as i32,
+-                };
+-                // SAFETY: plain queries; the result is checked before use.
+-                let h = unsafe { WindowFromPoint(screen) };
+-                if !owned_by(h, target) {
+-                    return Err("off_target_window".into());
+-                }
+-                let mut client = screen;
+-                // SAFETY: valid window and out pointer.
+-                unsafe {
+-                    let _ = ScreenToClient(h, &mut client);
+-                }
+-                post(h, msg, wparam, background::point_lparam(client.x, client.y))?;
++impl WinInput {
++    fn uia(&mut self) -> Option<&IUIAutomation> {
++        if self.uia.is_none() {
++            // SAFETY: COM (MTA) is initialized by win::init. A later caller
++            // treats unavailable readback as a delivery error, not success.
++            self.uia = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
++        }
++        self.uia.as_ref()
++    }
++
++    fn begin_readback(&mut self, h: HWND, target: TargetBinding) -> Option<Readback> {
++        if is_password_style(h) {
++            return None;
++        }
++        let uia = self.uia()?;
++        // SAFETY: read-only UIA queries; password fields and other processes are refused.
++        let el = unsafe { uia.ElementFromHandle(h) }.ok()?;
++        let pid = unsafe { el.CurrentProcessId() }.ok()? as u32;
++        if pid != target.pid || probe::start_time(pid) != Some(target.start_time) {
++            return None;
++        }
++        let control_type = unsafe { el.CurrentControlType() }.ok()?.0;
++        if !background::reads_back_control(control_type) || is_password_or_under(uia, &el, pid) {
++            return None;
++        }
++        if let Ok(tp) = unsafe { el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
++            let (text, selection, caret_at_end) = read_text_pattern(&tp)?;
++            return Some(Readback {
++                hwnd: h,
++                element: el,
++                source: TextSource::TextPattern,
++                before: background::FieldSnapshot { text, selection },
++                caret_at_end,
++            });
++        }
++        let text = read_value_pattern(&el)?;
++        Some(Readback {
++            hwnd: h,
++            element: el,
++            source: TextSource::ValuePattern,
++            before: background::FieldSnapshot { text, selection: None },
++            caret_at_end: false,
++        })
++    }
++
++    fn try_value_fallback(&self, rb: &Readback, expected: &str, target: TargetBinding) -> bool {
++        let Some(uia) = self.uia.as_ref() else {
++            return false;
++        };
++        // SAFETY: ownership and fail-closed password checks precede any UIA write.
++        unsafe {
++            if !IsWindow(Some(rb.hwnd)).as_bool() || !owned_by(rb.hwnd, target) || is_password_style(rb.hwnd) {
++                return false;
+             }
+-            Msg::Wheel { msg, x, y, delta } => {
+-                let screen = POINT {
+-                    x: x.floor() as i32,
+-                    y: y.floor() as i32,
+-                };
+-                // SAFETY: as above.
+-                let h = unsafe { WindowFromPoint(screen) };
+-                if !owned_by(h, target) {
+-                    return Err("off_target_window".into());
+-                }
+-                post(
+-                    h,
+-                    msg,
+-                    ((delta as u16) as usize) << 16,
+-                    background::point_lparam(screen.x, screen.y),
+-                )?;
++            if is_password_or_under(uia, &rb.element, target.pid) {
++                return false;
+             }
+-            Msg::Key { msg, vk } => {
+-                let h = match focus {
+-                    Some(h) => h,
+-                    None => *focus.insert(focus_window(target)?),
+-                };
+-                // SAFETY: a pure mapping call.
+-                let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
+-                let extended = keys::EXTENDED_VKS.contains(&vk);
+-                post(h, msg, vk as usize, background::key_lparam(msg, scan, extended))?;
++            let Ok(vp) = rb
++                .element
++                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
++            else {
++                return false;
++            };
++            if vp.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true) {
++                return false;
++            }
++            let Ok(cur) = vp.CurrentValue() else {
++                return false;
++            };
++            let strip_cr = matches!(rb.source, TextSource::TextPattern) && rb.before.text.ends_with('\r');
++            let Some(next) = background::value_fallback_text(&cur.to_string(), expected, rb.caret_at_end, strip_cr)
++            else {
++                return false;
++            };
++            if vp.SetValue(&BSTR::from(next.as_str())).is_err() {
++                return false;
+             }
+-            Msg::Char { unit } => {
+-                // A posted WM_CHAR is ignored by many modern controls (Notepad's
+-                // edit area among them), so a run reported success while nothing
+-                // was typed (public #1966). When the bound app is in front, send
+-                // the character as a real unicode keystroke, which every control
+-                // accepts; with the app in the background keep the posted
+-                // message, the only thing we may do without touching the
+-                // keyboard of whatever is in front.
+-                // SAFETY: a plain query, no side effect.
+-                let fg = unsafe { GetForegroundWindow() };
+-                if owned_by(fg, target) {
+-                    send_unicode_unit(unit)?;
+-                } else {
+-                    let h = match focus {
+-                        Some(h) => h,
+-                        None => *focus.insert(focus_window(target)?),
++        }
++        background::verify_typed(&rb.before, expected, &mut || rb.read_after(uia, target), &mut |ms| {
++            std::thread::sleep(Duration::from_millis(ms))
++        })
++        .is_ok()
++    }
++
++    fn resolve_key_hwnd(
++        focus: &mut Option<HWND>,
++        target: TargetBinding,
++        last_clicked: Option<(TargetBinding, isize)>,
++        reject_ambiguous: bool,
++    ) -> Result<HWND, String> {
++        if let Some(h) = *focus {
++            return Ok(h);
++        }
++        let chosen = focus_window(target, last_clicked)?;
++        if reject_ambiguous && matches!(chosen, winlist::KeyTarget::AmbiguousText(_)) {
++            return Err("type_not_delivered: target window has multiple text fields; click one first".into());
++        }
++        Ok(*focus.insert(probe::hwnd(chosen.hwnd())))
++    }
++
++    fn background(&mut self, events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
++        let msgs = background::messages(events)?;
++        let expected = background::readback_target(events);
++        let has_unicode = background::has_unicode_text(events);
++        let mut focus: Option<HWND> = None;
++        let mut readback: Option<Readback> = None;
++
++        if has_unicode && expected.is_some() {
++            let h = Self::resolve_key_hwnd(&mut focus, target, self.last_clicked, true)?;
++            readback =
++                Some(self.begin_readback(h, target).ok_or_else(|| {
++                    "type_not_delivered: target text cannot be read back for verification".to_string()
++                })?);
++        }
++
++        for m in msgs {
++            match m {
++                Msg::Mouse { msg, x, y, wparam } => {
++                    let screen = POINT {
++                        x: x.floor() as i32,
++                        y: y.floor() as i32,
++                    };
++                    // SAFETY: plain queries; the result is checked before use.
++                    let h = unsafe { WindowFromPoint(screen) };
++                    if !owned_by(h, target) {
++                        return Err("off_target_window".into());
++                    }
++                    if matches!(
++                        msg,
++                        background::WM_LBUTTONDOWN | background::WM_RBUTTONDOWN | background::WM_MBUTTONDOWN
++                    ) {
++                        self.last_clicked = Some((target, h.0 as isize));
++                        focus = None;
++                    }
++                    let mut client = screen;
++                    // SAFETY: valid window and out pointer.
++                    unsafe {
++                        let _ = ScreenToClient(h, &mut client);
++                    }
++                    post(h, msg, wparam, background::point_lparam(client.x, client.y))?;
++                }
++                Msg::Wheel { msg, x, y, delta } => {
++                    let screen = POINT {
++                        x: x.floor() as i32,
++                        y: y.floor() as i32,
+                     };
++                    // SAFETY: as above.
++                    let h = unsafe { WindowFromPoint(screen) };
++                    if !owned_by(h, target) {
++                        return Err("off_target_window".into());
++                    }
++                    post(
++                        h,
++                        msg,
++                        ((delta as u16) as usize) << 16,
++                        background::point_lparam(screen.x, screen.y),
++                    )?;
++                }
++                Msg::Key { msg, vk } => {
++                    let h = Self::resolve_key_hwnd(&mut focus, target, self.last_clicked, has_unicode)?;
++                    // SAFETY: a pure mapping call.
++                    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
++                    let extended = keys::EXTENDED_VKS.contains(&vk);
++                    post(h, msg, vk as usize, background::key_lparam(msg, scan, extended))?;
++                }
++                Msg::Char { unit } => {
++                    let h = Self::resolve_key_hwnd(&mut focus, target, self.last_clicked, true)?;
+                     post(h, background::WM_CHAR, unit as usize, 1)?;
+                 }
++                Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
+             }
+-            Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
+         }
+-    }
+-    Ok("pid-events")
+-}
+ 
+-/// One character as a real unicode keystroke (KEYEVENTF_UNICODE), the path
+-/// every edit control accepts. Used when the bound app is in front, where a
+-/// posted WM_CHAR is silently dropped by modern controls (public #1966).
+-fn send_unicode_unit(unit: u16) -> Result<(), String> {
+-    let down = INPUT {
+-        r#type: INPUT_KEYBOARD,
+-        Anonymous: INPUT_0 {
+-            ki: KEYBDINPUT {
+-                wVk: VIRTUAL_KEY(0),
+-                wScan: unit,
+-                dwFlags: KEYEVENTF_UNICODE,
+-                time: 0,
+-                dwExtraInfo: EXTRA_INFO,
+-            },
+-        },
+-    };
+-    let mut up = down;
+-    up.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+-    let records = [down, up];
+-    // SAFETY: a valid array of INPUT records of the size we pass.
+-    let sent = unsafe { SendInput(&records, size_of::<INPUT>() as i32) };
+-    if sent != records.len() as u32 {
+-        return Err("input: the unicode keystroke was refused".into());
++        if let (Some(expected), Some(rb)) = (expected.as_deref(), readback) {
++            let verify_res = {
++                let Some(uia) = self.uia.as_ref() else {
++                    return Err("type_not_delivered: UI Automation became unavailable".into());
++                };
++                background::verify_typed(&rb.before, expected, &mut || rb.read_after(uia, target), &mut |ms| {
++                    std::thread::sleep(Duration::from_millis(ms))
++                })
++            };
++            if let Err(err) = verify_res {
++                let unchanged = self
++                    .uia
++                    .as_ref()
++                    .and_then(|uia| rb.read_after(uia, target))
++                    .is_some_and(|after| background::is_unchanged(&rb.before.text, &after));
++                if unchanged && self.try_value_fallback(&rb, expected, target) {
++                    return Ok("ax-value");
++                }
++                return Err(err);
++            }
++        }
++        Ok("pid-events")
+     }
+-    Ok(())
+ }
+ 
+ fn input(r: &Record) -> Option<INPUT> {
+@@ -328,7 +640,7 @@ impl Input for WinInput {
+         target: Option<TargetBinding>,
+     ) -> Result<&'static str, String> {
+         match mode {
+-            Mode::Background => background(events, target.ok_or("no_target_app")?),
++            Mode::Background => self.background(events, target.ok_or("no_target_app")?),
+             Mode::Drive => self.drive(events, target),
+             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
+         }
+diff --git a/clients/windows/src/winlist.rs b/clients/windows/src/winlist.rs
+index 36618e6..076554d 100644
+--- a/clients/windows/src/winlist.rs
++++ b/clients/windows/src/winlist.rs
+@@ -178,6 +178,123 @@ pub fn first_window(candidates: &[isize], fallback: isize) -> isize {
+     candidates.iter().copied().find(|h| *h != 0).unwrap_or(fallback)
+ }
+ 
++/// Win32 edit-control style flags checked so background typing never targets
++/// a password field or read-only display box.
++pub const ES_PASSWORD: u32 = 0x0020;
++pub const ES_READONLY: u32 = 0x0800;
++
++/// Win32 class names of classic and DirectWrite text-editing controls
++/// (classic `Edit`, RichEdit, and Windows 11 Notepad's `RichEditD2DPT`).
++pub fn is_text_control_class(class: &str) -> bool {
++    let lower = class.to_ascii_lowercase();
++    lower == "edit" || lower.starts_with("richedit")
++}
++
++/// One descendant child window under the target's topmost window.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ChildWindow {
++    pub hwnd: isize,
++    pub class: String,
++    pub visible: bool,
++    pub enabled: bool,
++    pub has_area: bool,
++    pub password: bool,
++    pub read_only: bool,
++    /// True when this child is (or sits inside) the last clicked child window.
++    pub under_clicked: bool,
++}
++
++impl ChildWindow {
++    /// True when this child is a visible, enabled, non-password, writable
++    /// text control with non-zero bounds (excludes hidden tabs and secrets).
++    pub fn is_writable_text(&self) -> bool {
++        self.visible
++            && self.enabled
++            && self.has_area
++            && !self.password
++            && !self.read_only
++            && is_text_control_class(&self.class)
++    }
++}
++
++/// Target window chosen for background key/char messages (#1155).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KeyTarget {
++    /// `GUITHREADINFO` reported an active focus or caret control.
++    Focus(isize),
++    /// A prior click landed on (or inside a wrapper around) this writable text control.
++    ClickedText(isize),
++    /// The window has a single visible writable text control (e.g. Notepad).
++    UniqueText(isize),
++    /// A prior click hit this non-top-level child (e.g. a custom editor pane).
++    Clicked(isize),
++    /// Multiple writable text controls exist and none was focused or clicked.
++    AmbiguousText(isize),
++    /// No child editor found; fell back to `hwndActive` or `top`.
++    TopFallback(isize),
++}
++
++impl KeyTarget {
++    pub fn hwnd(self) -> isize {
++        match self {
++            KeyTarget::Focus(h)
++            | KeyTarget::ClickedText(h)
++            | KeyTarget::UniqueText(h)
++            | KeyTarget::Clicked(h)
++            | KeyTarget::AmbiguousText(h)
++            | KeyTarget::TopFallback(h) => h,
++        }
++    }
++}
++
++/// Choose the target window for background keyboard input (#1155).
++///
++/// When an app is in the background, `GetGUIThreadInfo` reports null
++/// `hwndFocus` and `hwndCaret`, and `hwndActive` is the outer frame window
++/// (`Notepad`, `FreefallFixture`, etc.) which discards `WM_CHAR`. Prefer a
++/// focused/caret control first, then a clicked text child, then a unique
++/// visible writable text child (`RichEditD2DPT`, `Edit`), never guessing
++/// blindly when multiple writable fields exist.
++pub fn background_key_target(
++    focus_candidates: &[isize],
++    last_clicked: Option<isize>,
++    children: &[ChildWindow],
++    active: isize,
++    top: isize,
++) -> KeyTarget {
++    if let Some(h) = focus_candidates.iter().copied().find(|h| *h != 0) {
++        return KeyTarget::Focus(h);
++    }
++    let writable: Vec<&ChildWindow> = children.iter().filter(|c| c.is_writable_text()).collect();
++    if let Some(clicked) = last_clicked {
++        if let Some(exact) = writable.iter().find(|c| c.hwnd == clicked) {
++            return KeyTarget::ClickedText(exact.hwnd);
++        }
++        let under: Vec<isize> = writable.iter().filter(|c| c.under_clicked).map(|c| c.hwnd).collect();
++        if under.len() == 1 {
++            return KeyTarget::ClickedText(under[0]);
++        }
++    }
++    if writable.len() == 1 {
++        return KeyTarget::UniqueText(writable[0].hwnd);
++    }
++    let fallback = if active != 0 { active } else { top };
++    if writable.len() > 1 {
++        return KeyTarget::AmbiguousText(fallback);
++    }
++    if let Some(clicked) = last_clicked
++        && clicked != 0
++        && clicked != top
++        && children
++            .iter()
++            .find(|c| c.hwnd == clicked)
++            .is_none_or(|c| c.visible && c.enabled && !c.password)
++    {
++        return KeyTarget::Clicked(clicked);
++    }
++    KeyTarget::TopFallback(fallback)
++}
++
+ /// `--private NAME`: the executable's file stem, case-insensitive
+ /// (`notepad`, `Notepad.exe` and a full path all match notepad.exe).
+ pub fn exe_matches(image_path: &str, name: &str) -> bool {
+@@ -750,7 +867,7 @@ mod tests {
+ 
+ #[cfg(test)]
+ mod shell_tests {
+-    use super::{ax_windows, is_shell_window};
++    use super::{ChildWindow, KeyTarget, ax_windows, background_key_target, is_shell_window};
+ 
+     #[test]
+     fn desktop_taskbar_and_desktop_window_classes_are_the_shell() {
+@@ -818,6 +935,87 @@ mod shell_tests {
+         assert_eq!(ax_windows(&desktop), vec![1, 2]);
+         assert!(ax_windows(&[]).is_empty());
+     }
++
++    #[test]
++    fn background_key_target_selects_writable_child_and_skips_passwords() {
++        let child = |hwnd, class: &str| ChildWindow {
++            hwnd,
++            class: class.into(),
++            visible: true,
++            enabled: true,
++            has_area: true,
++            password: false,
++            read_only: false,
++            under_clicked: false,
++        };
++        // Foreground focus or caret wins first.
++        assert_eq!(
++            background_key_target(&[7, 0], Some(9), &[child(10, "RichEditD2DPT")], 1, 1),
++            KeyTarget::Focus(7)
++        );
++        assert_eq!(
++            background_key_target(&[0, 8], None, &[child(10, "RichEditD2DPT")], 1, 1),
++            KeyTarget::Focus(8)
++        );
++
++        // Windows 11 Notepad in background: inactive tab is hidden, active tab
++        // RichEditD2DPT is unique visible writable text child (never outer frame 1).
++        let mut hidden_tab = child(11, "RichEditD2DPT");
++        hidden_tab.visible = false;
++        let notepad_children = vec![
++            child(10, "NotepadTextBox"),
++            child(12, "RichEditD2DPT"),
++            hidden_tab,
++            child(13, "Windows.UI.Composition.DesktopWindowContentBridge"),
++        ];
++        assert_eq!(
++            background_key_target(&[0, 0], None, &notepad_children, 1, 1),
++            KeyTarget::UniqueText(12)
++        );
++
++        // Clicking the NotepadTextBox wrapper still selects its RichEditD2DPT child.
++        let mut clicked_wrapper = notepad_children.clone();
++        clicked_wrapper[1].under_clicked = true;
++        assert_eq!(
++            background_key_target(&[0, 0], Some(10), &clicked_wrapper, 1, 1),
++            KeyTarget::ClickedText(12)
++        );
++
++        // Password and read-only edits are never auto-selected; FreefallFixture's
++        // single plain EDIT is chosen over its ES_PASSWORD field.
++        let mut pw = child(21, "EDIT");
++        pw.password = true;
++        let mut ro = child(22, "Edit");
++        ro.read_only = true;
++        let fixture_children = vec![child(20, "EDIT"), pw, ro, child(23, "BUTTON")];
++        assert_eq!(
++            background_key_target(&[0, 0], None, &fixture_children, 1, 1),
++            KeyTarget::UniqueText(20)
++        );
++
++        // Multiple writable fields without focus or click report AmbiguousText;
++        // clicking one selects it cleanly.
++        let two_fields = vec![child(30, "EDIT"), child(31, "EDIT")];
++        assert_eq!(
++            background_key_target(&[0, 0], None, &two_fields, 1, 1),
++            KeyTarget::AmbiguousText(1)
++        );
++        assert_eq!(
++            background_key_target(&[0, 0], Some(31), &two_fields, 1, 1),
++            KeyTarget::ClickedText(31)
++        );
++
++        // Custom pane with no Win32 Edit children uses last_clicked if non-top.
++        let custom = vec![child(40, "CustomEditorPane")];
++        assert_eq!(
++            background_key_target(&[0, 0], Some(40), &custom, 1, 1),
++            KeyTarget::Clicked(40)
++        );
++        assert_eq!(
++            background_key_target(&[0, 0], None, &custom, 99, 1),
++            KeyTarget::TopFallback(99)
++        );
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/clients/windows/tests/e2e_windows.rs b/clients/windows/tests/e2e_windows.rs
+index 52c58fb..35ee264 100644
+--- a/clients/windows/tests/e2e_windows.rs
++++ b/clients/windows/tests/e2e_windows.rs
+@@ -204,7 +204,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
+     assert_eq!(target.pid, fx.pid);
+ 
+     // A Background session: focus-stealing UIA actions are refused (#747);
+-    // typing (SetValue) and pressing (Invoke) still run.
++    // classic-edit typing uses verified window messages and pressing uses Invoke.
+     let mut b = win::backends(Some(target), true).unwrap();
+     let trees = Rc::new(RefCell::new(Vec::new()));
+     let reads = Rc::new(RefCell::new(Vec::new()));
+@@ -286,7 +286,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
+         .map(|r| r.observed.as_ref().map(|o| o["via"].to_string()).unwrap_or_default())
+         .collect();
+     assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
+-    assert!(via.iter().any(|v| v.contains("ax-value")), "{via:?}");
++    assert!(via.iter().any(|v| v.contains("ax-insert")), "{via:?}");
+     assert!(via.iter().any(|v| v.contains("ax-press")), "{via:?}");
+     let pressed = fx
+         .out
+@@ -426,3 +426,377 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
+     );
+     assert!(b.input.held().is_empty(), "nothing went down");
+ }
++
++#[test]
++fn background_typing_delivers_to_unfocused_child_controls_and_catches_drops() {
++    if !enabled() {
++        return;
++    }
++    use freefall_client_core::plan::PlannedEvent;
++    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
++    use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
++    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
++    use windows::Win32::UI::WindowsAndMessaging::{
++        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD,
++        ES_READONLY, GetForegroundWindow, GetMessageW, GetWindowTextW, MSG, PostMessageW, PostQuitMessage,
++        RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
++        WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_POPUP, WS_VISIBLE,
++    };
++    use windows::core::{PCWSTR, w};
++
++    const WM_SETTEXT: u32 = 0x000C;
++    const EM_LIMITTEXT: u32 = 0x00C5;
++
++    extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
++        match msg {
++            WM_CLOSE => {
++                // SAFETY: closes our own test window.
++                unsafe {
++                    let _ = DestroyWindow(hwnd);
++                }
++                LRESULT(0)
++            }
++            WM_DESTROY => {
++                // SAFETY: stops our test UI thread's message loop.
++                unsafe { PostQuitMessage(0) };
++                LRESULT(0)
++            }
++            // SAFETY: default handling for all other messages.
++            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
++        }
++    }
++
++    fn text_of(h: HWND) -> String {
++        let mut buf = [0u16; 512];
++        // SAFETY: plain window text read on our test control.
++        let n = unsafe { GetWindowTextW(h, &mut buf) };
++        String::from_utf16_lossy(&buf[..n.max(0) as usize])
++    }
++
++    let prev_fg = unsafe { GetForegroundWindow() }.0 as isize;
++    let (tx, rx) = channel();
++    let ui = std::thread::spawn(move || {
++        // SAFETY: self-contained Win32 test window shown without stealing foreground focus.
++        unsafe {
++            let _ = LoadLibraryW(w!("Msftedit.dll"));
++            let inst = GetModuleHandleW(None).unwrap();
++            let class = w!("FreefallBgTypeTest");
++            let wc = WNDCLASSW {
++                lpfnWndProc: Some(wndproc),
++                hInstance: inst.into(),
++                lpszClassName: class,
++                hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut _),
++                ..Default::default()
++            };
++            RegisterClassW(&wc);
++            let main = CreateWindowExW(
++                WINDOW_EX_STYLE(0),
++                class,
++                w!("Freefall Background Type Test"),
++                WS_POPUP | WS_BORDER | WS_VISIBLE,
++                160,
++                160,
++                420,
++                240,
++                None,
++                None,
++                Some(inst.into()),
++                None,
++            )
++            .unwrap();
++            let child = |cls: PCWSTR, init: PCWSTR, style: u32, y: i32| {
++                CreateWindowExW(
++                    WINDOW_EX_STYLE(0),
++                    cls,
++                    init,
++                    WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
++                    12,
++                    y,
++                    380,
++                    28,
++                    Some(main),
++                    None,
++                    Some(inst.into()),
++                    None,
++                )
++                .unwrap()
++            };
++            let rich_rw = child(w!("RICHEDIT50W"), w!(""), WS_BORDER.0 | ES_MULTILINE as u32, 12);
++            let edit_pw = child(
++                w!("EDIT"),
++                w!("secret-val"),
++                WS_BORDER.0 | (ES_PASSWORD | ES_READONLY | ES_AUTOHSCROLL) as u32,
++                52,
++            );
++            let edit_ro = child(
++                w!("EDIT"),
++                w!("fixed"),
++                WS_BORDER.0 | (ES_READONLY | ES_AUTOHSCROLL) as u32,
++                92,
++            );
++            let edit_extra = child(w!("EDIT"), w!(""), WS_BORDER.0 | ES_AUTOHSCROLL as u32, 132);
++            let _ = ShowWindow(edit_extra, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
++            let _ = ShowWindow(main, SW_SHOWNOACTIVATE);
++            tx.send([
++                main.0 as isize,
++                rich_rw.0 as isize,
++                edit_pw.0 as isize,
++                edit_ro.0 as isize,
++                edit_extra.0 as isize,
++            ])
++            .unwrap();
++            let mut msg = MSG::default();
++            while freefall_windows::hooks::pumped(GetMessageW(&mut msg, None, 0, 0).0)
++                == freefall_windows::hooks::Pumped::Message
++            {
++                let _ = TranslateMessage(&msg);
++                DispatchMessageW(&msg);
++            }
++        }
++    });
++
++    let handles = rx.recv_timeout(Duration::from_secs(5)).expect("bg ui window");
++    let [main, rich_rw, _edit_pw, edit_ro, edit_extra] = handles.map(|h| HWND(h as *mut _));
++
++    struct Cleanup(HWND, Option<std::thread::JoinHandle<()>>);
++    impl Drop for Cleanup {
++        fn drop(&mut self) {
++            // SAFETY: closes our own test window.
++            unsafe {
++                let _ = PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0));
++            }
++            if let Some(h) = self.1.take() {
++                let _ = h.join();
++            }
++        }
++    }
++    let _cleanup = Cleanup(main, Some(ui));
++
++    win::init().unwrap();
++    let me = std::process::id();
++    let target = TargetBinding {
++        pid: me,
++        start_time: win::probe::start_time(me).unwrap(),
++    };
++    let mut b = win::backends(Some(target), true).unwrap();
++
++    // Even when `main` is not foreground (SW_SHOWNOACTIVATE), typing finds the
++    // single visible writable RichEdit child (skipping hidden, password and
++    // read-only fields), delivers "Hello" without stealing foreground focus,
++    // and verifies arrival.
++    b.input
++        .post(
++            &[PlannedEvent::Unicode { text: "Hello".into() }],
++            Mode::Background,
++            Some(target),
++        )
++        .unwrap();
++    assert_eq!(text_of(rich_rw), "Hello");
++    assert_eq!(unsafe { GetForegroundWindow() }.0 as isize, prev_fg);
++
++    // Showing a second writable field without clicking makes the target ambiguous.
++    unsafe {
++        let _ = ShowWindow(edit_extra, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
++    }
++    let err = b
++        .input
++        .post(
++            &[PlannedEvent::Unicode { text: "ambig".into() }],
++            Mode::Background,
++            Some(target),
++        )
++        .unwrap_err();
++    assert!(err.starts_with("type_not_delivered: "), "{err}");
++
++    // Clicking the second writable field routes typing there, leaving rich_rw untouched.
++    let mut r = windows::Win32::Foundation::RECT::default();
++    unsafe {
++        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(edit_extra, &mut r);
++    }
++    let cx = (r.left + r.right) as f64 / 2.0;
++    let cy = (r.top + r.bottom) as f64 / 2.0;
++    b.input
++        .post(
++            &[
++                PlannedEvent::MouseMove { x: cx, y: cy },
++                PlannedEvent::MouseDown {
++                    button: freefall_client_core::lines::Button::Left,
++                },
++                PlannedEvent::MouseUp {
++                    button: freefall_client_core::lines::Button::Left,
++                },
++            ],
++            Mode::Background,
++            Some(target),
++        )
++        .unwrap();
++    b.input
++        .post(
++            &[PlannedEvent::Unicode { text: "xy".into() }],
++            Mode::Background,
++            Some(target),
++        )
++        .unwrap();
++    assert_eq!(text_of(edit_extra), "xy");
++    assert_eq!(text_of(rich_rw), "Hello");
++    assert_eq!(text_of(edit_ro), "fixed");
++
++    // Partial drop (EM_LIMITTEXT=3) is caught by readback and does not leak typed text.
++    let empty_u16 = [0u16];
++    unsafe {
++        SendMessageW(
++            edit_extra,
++            WM_SETTEXT,
++            Some(WPARAM(0)),
++            Some(LPARAM(empty_u16.as_ptr() as isize)),
++        );
++        SendMessageW(edit_extra, EM_LIMITTEXT, Some(WPARAM(3)), Some(LPARAM(0)));
++    }
++    let err = b
++        .input
++        .post(
++            &[PlannedEvent::Unicode { text: "123456".into() }],
++            Mode::Background,
++            Some(target),
++        )
++        .unwrap_err();
++    assert!(err.starts_with("type_not_delivered: "), "{err}");
++    assert!(!err.contains("123456"), "error must not leak typed text: {err}");
++}
++
++/// Find Notepad's real UIA text document, not a synthetic EDIT control.
++fn notepad_text(target: TargetBinding) -> Option<String> {
++    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
++    use windows::Win32::UI::Accessibility::{
++        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, UIA_TextPatternId,
++    };
++
++    fn find_text(uia: &IUIAutomation, element: &IUIAutomationElement, depth: usize) -> Option<IUIAutomationElement> {
++        if depth > 40 {
++            return None;
++        }
++        // SAFETY: read-only queries on a live element from this COM client.
++        let control_type = unsafe { element.CurrentControlType() }.ok()?.0;
++        if matches!(
++            control_type,
++            freefall_windows::uia::control::EDIT | freefall_windows::uia::control::DOCUMENT
++        ) && unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }.is_ok()
++        {
++            return Some(element.clone());
++        }
++        let walker = unsafe { uia.RawViewWalker() }.ok()?;
++        let mut child = match unsafe { walker.GetFirstChildElement(element) } {
++            Ok(child) => child,
++            Err(_) => return None,
++        };
++        loop {
++            if let Some(found) = find_text(uia, &child, depth + 1) {
++                return Some(found);
++            }
++            match unsafe { walker.GetNextSiblingElement(&child) } {
++                Ok(next) => child = next,
++                Err(_) => return None,
++            }
++        }
++    }
++
++    let raw = win::probe::windows()
++        .into_iter()
++        .find(|(_, w)| w.owner == target && w.on_screen)
++        .map(|(h, _)| h)?;
++    let top = win::probe::owner_of(win::probe::hwnd(raw)).1;
++    // SAFETY: COM was initialized by win::init on this test thread.
++    let uia: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()?;
++    let root = unsafe { uia.ElementFromHandle(win::probe::hwnd(top)) }.ok()?;
++    let document = find_text(&uia, &root, 0)?;
++    let pattern = unsafe { document.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }.ok()?;
++    let range = unsafe { pattern.DocumentRange() }.ok()?;
++    Some(unsafe { range.GetText(-1) }.ok()?.to_string())
++}
++
++#[test]
++fn real_notepad_receives_exact_background_text_without_focus_theft() {
++    if !enabled() {
++        return;
++    }
++    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
++
++    win::init().unwrap();
++    let file = std::env::temp_dir().join(format!("freefall-notepad-{}.txt", std::process::id()));
++    std::fs::write(&file, "").unwrap();
++    let notepad = Proc(
++        Command::new("notepad.exe")
++            .a

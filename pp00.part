@@ -1,0 +1,795 @@
+diff --git a/clients/windows/README.md b/clients/windows/README.md
+index e9e3037..9aa6514 100644
+--- a/clients/windows/README.md
++++ b/clients/windows/README.md
+@@ -52,7 +52,7 @@ $env:CARGO_TARGET_DIR = "C:\ft"
+ | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target | `frame.rs` (composite), `winlist.rs` (paint order) |
+ | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
+ | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
+-| Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
++| Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus or caret window, then the last clicked writable child or a unique visible writable `Edit`/`RichEdit*` child such as Windows 11 Notepad's `RichEditD2DPT`, never guessing across multiple fields or password fields; plain text typing is verified via UIA `TextPattern`/`ValuePattern` readback with a safe `ValuePattern.SetValue` fallback when empty or at end of text). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs` (`verify_typed`), `winlist.rs` (`background_key_target`) |
+ | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`) |
+ | Held keys and buttons | what the agent holds (`hold control`, `hold mouse`) is tracked and let go of on Esc twice, takeover, `release all`, a `SendInput` that Windows cuts short (including a character left half typed) and exit; `computer.input.nack` lists what was released | core `plan::Held`, `Input::release_all`; `keys.rs` |
+ | Esc twice, takeover | `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on their own thread, never swallowing input; the session polls them between brain messages and before every command; if the hook loop fails (`GetMessageW` returns -1) the session stops as if Esc was pressed twice | `hooks.rs`, core `safety.rs`, `session.rs` (`poll_user`) |
+diff --git a/clients/windows/src/background.rs b/clients/windows/src/background.rs
+index d5b02dc..fb4f017 100644
+--- a/clients/windows/src/background.rs
++++ b/clients/windows/src/background.rs
+@@ -13,6 +13,16 @@ use freefall_client_core::lines::Button;
+ use freefall_client_core::plan::PlannedEvent;
+ 
+ use crate::keys::{self, Vk};
++use crate::uia::control;
++
++/// Longest field or document read back through UI Automation after background
++/// typing (#1155). Larger documents skip readback rather than copying megabytes
++/// across COM or false-failing past the truncation point.
++pub const MAX_READBACK_CHARS: usize = 65_536;
++/// How long background typing waits for the target control's UIA text to
++/// settle after posting messages, and the poll step within that window.
++pub const READBACK_WAIT_MS: u64 = 300;
++pub const READBACK_STEP_MS: u64 = 25;
+ 
+ pub const WM_KEYDOWN: u32 = 0x0100;
+ pub const WM_KEYUP: u32 = 0x0101;
+@@ -166,6 +176,191 @@ pub fn point_lparam(x: i32, y: i32) -> isize {
+     (((y as u16 as u32) << 16) | (x as u16 as u32)) as i32 as isize
+ }
+ 
++/// The target control's text before background typing (#1155), read only when
++/// UI Automation exposes a non-password text control.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct FieldSnapshot {
++    pub text: String,
++    /// Selected text before typing when UIA TextPattern reports one selection
++    /// range (`Some("")` = caret with no selection, `None` = unknown, as on
++    /// ValuePattern-only controls).
++    pub selection: Option<String>,
++}
++
++/// Control types whose text can be read back to verify background typing:
++/// plain edits, editable combo boxes and documents (such as Windows 11 Notepad).
++pub fn reads_back_control(control_type: i32) -> bool {
++    matches!(control_type, control::EDIT | control::COMBO_BOX | control::DOCUMENT)
++}
++
++/// True when the planned batch contains any non-empty `Unicode` text typing.
++pub fn has_unicode_text(events: &[PlannedEvent]) -> bool {
++    events
++        .iter()
++        .any(|e| matches!(e, PlannedEvent::Unicode { text } if !text.is_empty()))
++}
++
++/// The literal text a background typing batch is expected to insert when
++/// readback applies, or `None` to skip verification. Skips mixed pointer/key
++/// batches (which can move focus or edit selection), control characters
++/// (`\n`, `\r`, `\t`, etc. can submit a form or move focus), and strings past
++/// `MAX_READBACK_CHARS`.
++pub fn readback_target(events: &[PlannedEvent]) -> Option<String> {
++    let mut expected = String::new();
++    for e in events {
++        match e {
++            PlannedEvent::Unicode { text } => expected.push_str(text),
++            PlannedEvent::Sleep { .. } => {}
++            _ => return None,
++        }
++    }
++    if expected.is_empty() || expected.chars().any(char::is_control) || expected.chars().count() > MAX_READBACK_CHARS {
++        return None;
++    }
++    Some(expected)
++}
++
++pub fn normalize_newlines(s: &str) -> String {
++    s.replace("\r\n", "\n").replace('\r', "\n")
++}
++
++/// True when `before` and `after` represent the same text (after normalizing
++/// Windows CR/CRLF line endings), used to decide whether `WM_CHAR` left a
++/// field untouched before attempting a safe `ValuePattern::SetValue` fallback.
++pub fn is_unchanged(before: &str, after: &str) -> bool {
++    normalize_newlines(before) == normalize_newlines(after)
++}
++
++fn common_prefix_bytes(a: &str, b: &str) -> usize {
++    let mut n = 0;
++    for (ca, cb) in a.chars().zip(b.chars()) {
++        if ca != cb {
++            break;
++        }
++        n += ca.len_utf8();
++    }
++    n
++}
++
++fn common_suffix_bytes(a: &str, b: &str) -> usize {
++    let mut n = 0;
++    for (ca, cb) in a.chars().rev().zip(b.chars().rev()) {
++        if ca != cb {
++            break;
++        }
++        n += ca.len_utf8();
++    }
++    n
++}
++
++/// Whether `after` equals `before` with `expected` inserted at the caret (or
++/// replacing the pre-existing selection). Catches silent `PostMessageW` drops
++/// when a control ignores background `WM_CHAR` (#1155).
++pub fn typed_text_arrived(before: &FieldSnapshot, after: &str, expected: &str) -> bool {
++    if expected.is_empty() {
++        return true;
++    }
++    let before_text = normalize_newlines(&before.text);
++    let after_text = normalize_newlines(after);
++    let p = common_prefix_bytes(&before_text, &after_text);
++    let s = common_suffix_bytes(&before_text, &after_text);
++
++    let (deleted, required_sel) = match before.selection.as_deref() {
++        Some(raw_sel) => {
++            let sel = normalize_newlines(raw_sel);
++            if after_text.len() + sel.len() != before_text.len() + expected.len() {
++                return false;
++            }
++            (sel.len(), Some(sel))
++        }
++        None => {
++            if after_text == before_text
++                || after_text.len() < expected.len()
++                || after_text.len() > before_text.len() + expected.len()
++            {
++                return false;
++            }
++            (before_text.len() + expected.len() - after_text.len(), None)
++        }
++    };
++
++    let lo = before_text.len().saturating_sub(s + deleted);
++    let hi = p
++        .min(before_text.len().saturating_sub(deleted))
++        .min(after_text.len().saturating_sub(expected.len()));
++    let mut pos = lo;
++    while pos <= hi {
++        let Some(rel) = after_text[pos..hi + expected.len()].find(expected) else {
++            return false;
++        };
++        let i = pos + rel;
++        let ok = after_text.is_char_boundary(i)
++            && after_text.is_char_boundary(i + expected.len())
++            && match required_sel.as_deref() {
++                Some("") => before_text.is_char_boundary(i),
++                Some(sel) => before_text.get(i..i + sel.len()) == Some(sel),
++                None => before_text.is_char_boundary(i) && before_text.is_char_boundary(i + deleted),
++            };
++        if ok {
++            return true;
++        }
++        let step = after_text[i..].chars().next().map_or(1, char::len_utf8);
++        pos = i + step;
++    }
++    false
++}
++
++/// Poll the target control's text after background typing until `expected` has
++/// arrived or `READBACK_WAIT_MS` passes (#1155). An unreadable or disappeared
++/// control is an error, never a successful delivery: callers must not turn a
++/// silent no-op into `ok=true`. Error messages never include field or typed text.
++pub fn verify_typed(
++    before: &FieldSnapshot,
++    expected: &str,
++    read_after: &mut dyn FnMut() -> Option<String>,
++    sleep: &mut dyn FnMut(u64),
++) -> Result<(), String> {
++    let mut waited = 0u64;
++    loop {
++        let Some(after) = read_after() else {
++            return Err("type_not_delivered: target text could not be read back".into());
++        };
++        if typed_text_arrived(before, &after, expected) {
++            return Ok(());
++        }
++        if waited >= READBACK_WAIT_MS {
++            return Err("type_not_delivered: typed text did not arrive in the target control".into());
++        }
++        let step = READBACK_STEP_MS.min(READBACK_WAIT_MS - waited);
++        sleep(step);
++        waited += step;
++    }
++}
++
++/// Build the full value for a `ValuePattern::SetValue` fallback when background
++/// `WM_CHAR` left the control completely unchanged (#1155). Allowed only when
++/// the field is empty or `TextPattern` verified an empty selection at the end
++/// of the document, so existing text is never overwritten or shifted.
++pub fn value_fallback_text(
++    current_value: &str,
++    expected: &str,
++    caret_at_end: bool,
++    strip_trailing_cr: bool,
++) -> Option<String> {
++    let base = if strip_trailing_cr {
++        current_value.strip_suffix('\r').unwrap_or(current_value)
++    } else {
++        current_value
++    };
++    if base.is_empty() {
++        return Some(expected.to_string());
++    }
++    if caret_at_end {
++        return Some(format!("{base}{expected}"));
++    }
++    None
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -304,4 +499,93 @@ mod tests {
+             ]
+         );
+     }
++
++    #[test]
++    fn readback_target_filters_pure_text_batches() {
++        assert_eq!(
++            readback_target(&[PlannedEvent::Unicode { text: "Hello".into() }]).as_deref(),
++            Some("Hello")
++        );
++        assert_eq!(
++            readback_target(&[
++                PlannedEvent::Unicode { text: "ab".into() },
++                PlannedEvent::Sleep { ms: 5 },
++                PlannedEvent::Unicode { text: "cd".into() },
++            ])
++            .as_deref(),
++            Some("abcd")
++        );
++        assert!(has_unicode_text(&[PlannedEvent::Unicode { text: "hi\n".into() }]));
++        assert!(!has_unicode_text(&[PlannedEvent::KeyDown { key: "a".into() }]));
++        assert_eq!(readback_target(&[PlannedEvent::Unicode { text: "hi\n".into() }]), None);
++        assert_eq!(
++            readback_target(&[
++                PlannedEvent::MouseMove { x: 1.0, y: 2.0 },
++                PlannedEvent::Unicode { text: "hi".into() },
++            ]),
++            None
++        );
++        assert_eq!(
++            readback_target(&[PlannedEvent::Unicode {
++                text: "x".repeat(MAX_READBACK_CHARS + 1),
++            }]),
++            None
++        );
++        assert!(reads_back_control(control::EDIT));
++        assert!(reads_back_control(control::COMBO_BOX));
++        assert!(reads_back_control(control::DOCUMENT));
++        assert!(!reads_back_control(control::WINDOW));
++    }
++
++    #[test]
++    fn typed_text_arrived_and_verify_typed_catch_silent_drops() {
++        let snap = |text: &str, sel: Option<&str>| FieldSnapshot {
++            text: text.into(),
++            selection: sel.map(str::to_string),
++        };
++        assert!(typed_text_arrived(&snap("", Some("")), "Hello", "Hello"));
++        assert!(typed_text_arrived(&snap("\r", Some("")), "Hello\r", "Hello"));
++        assert!(typed_text_arrived(&snap("ab", Some("")), "a😀b", "😀"));
++        assert!(typed_text_arrived(&snap("abcdef", Some("cd")), "abXYef", "XY"));
++        assert!(!typed_text_arrived(&snap("\r", Some("")), "\r", "Hello"));
++        assert!(!typed_text_arrived(&snap("", None), "", "Hello"));
++        assert!(!typed_text_arrived(&snap("Hello", None), "Hello", "Hello"));
++
++        let mut sleeps = Vec::new();
++        let err = verify_typed(&snap("", None), "secret-text", &mut || Some("".into()), &mut |ms| {
++            sleeps.push(ms)
++        })
++        .unwrap_err();
++        assert_eq!(sleeps.iter().sum::<u64>(), READBACK_WAIT_MS);
++        assert!(err.starts_with("type_not_delivered: "), "{err}");
++        assert!(!err.contains("secret-text"), "never leak typed text: {err}");
++
++        let mut polls = vec![Some("".into()), Some("Hello".into())].into_iter();
++        let mut sleeps = Vec::new();
++        assert!(
++            verify_typed(&snap("", None), "Hello", &mut || polls.next().flatten(), &mut |ms| {
++                sleeps.push(ms)
++            })
++            .is_ok()
++        );
++        assert_eq!(sleeps, vec![READBACK_STEP_MS]);
++
++        // An unreadable control is not proof of delivery; fail closed.
++        assert!(verify_typed(&snap("", None), "Hello", &mut || None, &mut |_| {}).is_err());
++    }
++
++    #[test]
++    fn value_fallback_text_never_clobbers_middle_edits() {
++        assert_eq!(value_fallback_text("", "Hello", false, false).as_deref(), Some("Hello"));
++        assert_eq!(value_fallback_text("\r", "Hello", true, true).as_deref(), Some("Hello"));
++        assert_eq!(
++            value_fallback_text("abc\r", "Hello", true, true).as_deref(),
++            Some("abcHello")
++        );
++        assert_eq!(
++            value_fallback_text("abc\r\n", "Hello", true, false).as_deref(),
++            Some("abc\r\nHello")
++        );
++        assert_eq!(value_fallback_text("abc", "Hello", false, false), None);
++    }
+ }
+diff --git a/clients/windows/src/uia.rs b/clients/windows/src/uia.rs
+index 40c57e3..51ca499 100644
+--- a/clients/windows/src/uia.rs
++++ b/clients/windows/src/uia.rs
+@@ -263,6 +263,16 @@ impl UiaAct {
+     }
+ }
+ 
++/// In Background mode, classic edit controls can receive text as messages to
++/// their own window instead of ValuePattern.SetValue, which can activate the
++/// app. WinUI/XAML elements have no classic edit window and keep SetValue.
++pub fn types_by_message(window_class: &str) -> bool {
++    window_class.eq_ignore_ascii_case("Edit")
++        || window_class
++            .get(..8)
++            .is_some_and(|p| p.eq_ignore_ascii_case("RichEdit"))
++}
++
+ /// Pick the pattern for an action, without the pointer. `current` is the
+ /// field's ValuePattern.Value read just before (never for a password field);
+ /// typed text is appended to it. `background` is the session mode: in
+@@ -620,4 +630,20 @@ mod tests {
+         // Drive mode (background=false) keeps Focus.
+         assert_eq!(plan_act(&button, &AxAction::Focus, None, false).unwrap(), UiaAct::Focus);
+     }
++
++    #[test]
++    fn only_classic_edit_windows_take_typed_messages() {
++        for class in ["Edit", "EDIT", "RichEdit20W", "RICHEDIT50W", "RichEditD2DPT"] {
++            assert!(types_by_message(class), "{class}");
++        }
++        for class in [
++            "",
++            "Rich",
++            "NotepadTextBox",
++            "Windows.UI.Core.CoreWindow",
++            "Chrome_RenderWidgetHostHWND",
++        ] {
++            assert!(!types_by_message(class), "{class}");
++        }
++    }
+ }
+diff --git a/clients/windows/src/win/ax.rs b/clients/windows/src/win/ax.rs
+index 478de96..ccc0aa4 100644
+--- a/clients/windows/src/win/ax.rs
++++ b/clients/windows/src/win/ax.rs
+@@ -13,9 +13,13 @@
+ //! none of those patterns). One action is chosen in `uia::plan_act`; never a
+ //! password field.
+ 
++use std::time::Duration;
++
+ use freefall_client_core::backend::{Accessibility, AxAction};
++use freefall_client_core::plan::PlannedEvent;
+ use freefall_client_core::privacy::{AxNode, TargetBinding};
+ use freefall_client_core::protocol::AxElement;
++use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+ use windows::Win32::UI::Accessibility::{
+     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+@@ -27,9 +31,11 @@ use windows::Win32::UI::Accessibility::{
+     UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+     UIA_WindowIsModalPropertyId,
+ };
++use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXTLENGTH};
+ use windows::core::BSTR;
+ 
+ use super::probe;
++use crate::background::{self, Msg};
+ use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
+ use crate::winlist;
+ 
+@@ -56,6 +62,55 @@ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
+     move |e| format!("uia: {what}: {e}")
+ }
+ 
++/// The element's own classic edit window, only when it belongs to the bound
++/// target instance. A native window handle of zero means no separate window.
++fn edit_window(e: &IUIAutomationElement, target: TargetBinding) -> Option<HWND> {
++    // SAFETY: a property read on a live element; zero means no own window.
++    let h = unsafe { e.CurrentNativeWindowHandle() }.ok()?;
++    if h.0.is_null() || probe::pid_of(h) != target.pid || probe::start_time(target.pid) != Some(target.start_time) {
++        return None;
++    }
++    uia::types_by_message(&probe::class_name(h)).then_some(h)
++}
++
++/// Send one message and wait for the control to process it, with a bound for
++/// a hung target. No pointer is passed and the caller has checked ownership.
++fn send(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<usize, String> {
++    let mut out = 0usize;
++    // SAFETY: plain values to a window of the target, checked by the caller.
++    let r = unsafe {
++        SendMessageTimeoutW(
++            h,
++            msg,
++            WPARAM(wparam),
++            LPARAM(lparam),
++            SMTO_ABORTIFHUNG,
++            2000,
++            Some(&mut out),
++        )
++    };
++    if r.0 == 0 {
++        return Err("uia: the text field did not answer".into());
++    }
++    Ok(out)
++}
++
++/// Append text to a classic edit control without activating it. Return and
++/// Tab use the same key-message mapping as raw background typing.
++fn type_into(h: HWND, text: &str) -> Result<(), String> {
++    const EM_SETSEL: u32 = 0x00B1;
++    let end = send(h, WM_GETTEXTLENGTH, 0, 0)?;
++    send(h, EM_SETSEL, end, end as isize)?;
++    for m in background::messages(&[PlannedEvent::Unicode { text: text.into() }])? {
++        match m {
++            Msg::Char { unit } => send(h, background::WM_CHAR, unit as usize, 1)?,
++            Msg::Key { msg, vk } => send(h, msg, vk as usize, background::key_lparam(msg, 0, false))?,
++            _ => return Err("bad_command: element text has no such key".into()),
++        };
++    }
++    Ok(())
++}
++
+ /// A cached boolean property; false when it is not cached, not supported or
+ /// not a boolean.
+ unsafe fn cached_bool(e: &IUIAutomationElement, id: i32) -> bool {
+@@ -257,6 +312,39 @@ impl Accessibility for WinAx {
+             None
+         };
+         let act = uia::plan_act(&e, action, current.as_deref(), self.background)?;
++        // In Background mode, a classic edit control receives the text as
++        // messages to its own window. SetValue can activate the app (#747).
++        // Do not report ax-insert until UIA confirms the insertion; an
++        // unsupported or unreadable control is an error, not a silent no-op.
++        if self.background
++            && let (UiaAct::SetValue(_), AxAction::Insert(inserted)) = (&act, action)
++            && let Some(h) = edit_window(&live, target)
++            && let Some(before_val) = current.as_deref()
++        {
++            if inserted.is_empty() || inserted.chars().any(char::is_control) {
++                return Err("type_not_delivered: classic edit readback needs plain text".into());
++            }
++            type_into(h, inserted)?;
++            let before = background::FieldSnapshot {
++                text: before_val.to_string(),
++                selection: None,
++            };
++            background::verify_typed(
++                &before,
++                inserted,
++                &mut || {
++                    // SAFETY: ValuePattern readback on the verified non-password element.
++                    unsafe {
++                        live.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
++                            .and_then(|p| p.CurrentValue())
++                            .ok()
++                            .map(|v| v.to_string())
++                    }
++                },
++                &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
++            )?;
++            return Ok("ax-insert");
++        }
+         // SAFETY: pattern calls on a live element of the bound target.
+         unsafe {
+             match &act {
+@@ -282,6 +370,30 @@ impl Accessibility for WinAx {
+             }
+         }
+         .map_err(err("act"))?;
++        if let (AxAction::Insert(inserted), UiaAct::SetValue(_), Some(before_val)) = (action, &act, current)
++            && !e.is_password
++            && !inserted.is_empty()
++            && !inserted.chars().any(char::is_control)
++        {
++            let before = background::FieldSnapshot {
++                text: before_val,
++                selection: None,
++            };
++            background::verify_typed(
++                &before,
++                inserted,
++                &mut || {
++                    // SAFETY: ValuePattern readback on the already-verified non-password element.
++                    unsafe {
++                        live.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
++                            .and_then(|p| p.CurrentValue())
++                            .ok()
++                            .map(|v| v.to_string())
++                    }
++                },
++                &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
++            )?;
++        }
+         Ok(act.via())
+     }
+ }
+diff --git a/clients/windows/src/win/input.rs b/clients/windows/src/win/input.rs
+index 34ca930..23ffad1 100644
+--- a/clients/windows/src/win/input.rs
++++ b/clients/windows/src/win/input.rs
+@@ -12,30 +12,42 @@ use freefall_client_core::backend::Input;
+ use freefall_client_core::plan::{Held, PlannedEvent};
+ use freefall_client_core::privacy::TargetBinding;
+ use freefall_client_core::protocol::Mode;
+-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
++use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+ use windows::Win32::Graphics::Gdi::ScreenToClient;
++use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
++use windows::Win32::UI::Accessibility::{
++    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern,
++    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, UIA_TextPatternId, UIA_ValuePatternId,
++};
+ use windows::Win32::UI::Input::KeyboardAndMouse::{
+-    GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
+-    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW,
+-    SendInput, VIRTUAL_KEY, VkKeyScanExW,
++    GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, IsWindowEnabled,
++    KEYBD_EVENT_FLAGS, KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput,
++    VIRTUAL_KEY, VkKeyScanExW,
+ };
+ use windows::Win32::UI::WindowsAndMessaging::{
+-    GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
++    EnumChildWindows, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
++    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindow, IsWindowVisible,
+     PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
+ };
++use windows::core::{BOOL, BSTR};
+ 
+ use super::{monitor, probe};
+ use crate::background::{self, Msg};
+ use crate::keys::{self, EXTRA_INFO, Record};
+ use crate::winlist;
+ 
+-/// Holds what the agent holds down in drive mode, so the modifier guard
+-/// skips it and `release_all` lets go of it.
++const MAX_ANCESTOR_DEPTH: usize = 40;
++
++/// Holds what the agent holds down in drive mode (so the modifier guard skips
++/// it and `release_all` lets go), plus lazy UIA and last-clicked state for
++/// background typing (#1155).
+ #[derive(Default)]
+ pub struct WinInput {
+     held: Held,
+     /// The layout the keys in `held` went down with (public #1561).
+     held_layout: keys::HeldLayout<HKL>,
++    uia: Option<IUIAutomation>,
++    last_clicked: Option<(TargetBinding, isize)>,
+ }
+ 
+ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
+@@ -47,11 +59,81 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
+     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
+ }
+ 
+-/// The target's control that takes keys: the thread's focus window; when
+-/// that is null (the app is in the background, so Windows reports no
+-/// focus), the caret's window, then the thread's active window, then the
+-/// topmost window. Each candidate must belong to the target.
+-fn focus_window(target: TargetBinding) -> Result<HWND, String> {
++fn class_name(h: HWND) -> String {
++    let mut buf = [0u16; 256];
++    // SAFETY: valid out buffer; stale handles return 0.
++    let n = unsafe { GetClassNameW(h, &mut buf) };
++    String::from_utf16_lossy(&buf[..n.max(0) as usize])
++}
++
++fn is_password_style(h: HWND) -> bool {
++    let class = class_name(h);
++    if !winlist::is_text_control_class(&class) {
++        return false;
++    }
++    // SAFETY: plain style query on a valid window handle.
++    let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
++    (style & winlist::ES_PASSWORD) != 0
++}
++
++unsafe extern "system" fn collect_child(h: HWND, lparam: LPARAM) -> BOOL {
++    // SAFETY: lparam is &mut Vec<HWND> passed by child_windows below.
++    let out = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
++    out.push(h);
++    BOOL(1)
++}
++
++fn child_windows(top: HWND, target: TargetBinding, clicked: Option<isize>) -> Vec<winlist::ChildWindow> {
++    let mut hwnds: Vec<HWND> = Vec::new();
++    // SAFETY: callback pushes into hwnds which outlives the call.
++    let _ = unsafe {
++        EnumChildWindows(
++            Some(top),
++            Some(collect_child),
++            LPARAM(&mut hwnds as *mut Vec<HWND> as isize),
++        )
++    };
++    let clicked_hwnd = clicked.map(probe::hwnd);
++    hwnds
++        .into_iter()
++        .filter(|&c| owned_by(c, target))
++        .map(|c| {
++            let class = class_name(c);
++            let text_class = winlist::is_text_control_class(&class);
++            // SAFETY: plain read-only queries on an owned child window.
++            let (visible, enabled, style, rect, under_clicked) = unsafe {
++                let mut r = RECT::default();
++                let has_rect = GetWindowRect(c, &mut r).is_ok();
++                let under = clicked_hwnd.is_some_and(|ch| ch == c || IsChild(ch, c).as_bool());
++                (
++                    IsWindowVisible(c).as_bool(),
++                    IsWindowEnabled(c).as_bool(),
++                    GetWindowLongPtrW(c, GWL_STYLE) as u32,
++                    if has_rect { r } else { RECT::default() },
++                    under,
++                )
++            };
++            winlist::ChildWindow {
++                hwnd: c.0 as isize,
++                class,
++                visible,
++                enabled,
++                has_area: rect.right > rect.left && rect.bottom > rect.top,
++                password: text_class && (style & winlist::ES_PASSWORD) != 0,
++                read_only: text_class && (style & winlist::ES_READONLY) != 0,
++                under_clicked,
++            }
++        })
++        .collect()
++}
++
++/// Target window for background keys/chars: prefers thread focus/caret, then a
++/// clicked text control, then a unique visible writable text child (`RichEditD2DPT`,
++/// `Edit`) so outer shells like Windows 11 Notepad never swallow `WM_CHAR`.
++fn focus_window(
++    target: TargetBinding,
++    last_clicked: Option<(TargetBinding, isize)>,
++) -> Result<winlist::KeyTarget, String> {
+     let windows = probe::windows();
+     let top = winlist::paint_order(&windows, target)
+         .last()
+@@ -66,16 +148,150 @@ fn focus_window(target: TargetBinding) -> Result<HWND, String> {
+             cbSize: size_of::<GUITHREADINFO>() as u32,
+             ..Default::default()
+         };
+-        let candidates = if GetGUIThreadInfo(thread, &mut gui).is_ok() {
+-            [gui.hwndFocus, gui.hwndCaret, gui.hwndActive].map(|h| h.0 as isize)
++        let (focus_candidates, active) = if GetGUIThreadInfo(thread, &mut gui).is_ok() {
++            let own = |h: HWND| if owned_by(h, target) { h.0 as isize } else { 0 };
++            ([own(gui.hwndFocus), own(gui.hwndCaret)], own(gui.hwndActive))
++        } else {
++            ([0; 2], 0)
++        };
++        let clicked = last_clicked
++            .filter(|(b, _)| *b == target)
++            .map(|(_, raw)| probe::hwnd(raw))
++            .filter(|&h| IsWindow(Some(h)).as_bool() && owned_by(h, target) && (h == top || IsChild(top, h).as_bool()))
++            .map(|h| h.0 as isize);
++        let children = if focus_candidates.iter().all(|&h| h == 0) {
++            child_windows(top, target, clicked)
+         } else {
+-            [0; 3]
++            Vec::new()
+         };
+-        let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
+-        if !owned_by(h, target) {
++        let chosen = winlist::background_key_target(&focus_candidates, clicked, &children, active, top.0 as isize);
++        if !owned_by(probe::hwnd(chosen.hwnd()), target) {
+             return Err("off_target_window".into());
+         }
+-        Ok(h)
++        Ok(chosen)
++    }
++}
++
++#[derive(Clone, Copy)]
++enum TextSource {
++    TextPattern,
++    ValuePattern,
++}
++
++struct Readback {
++    hwnd: HWND,
++    element: IUIAutomationElement,
++    source: TextSource,
++    before: background::FieldSnapshot,
++    caret_at_end: bool,
++}
++
++/// True when `el` or any same-process ancestor is a password field, or when
++/// that cannot be determined (fail-closed: secrets are never read).
++fn is_password_or_under(uia: &IUIAutomation, el: &IUIAutomationElement, pid: u32) -> bool {
++    // SAFETY: read-only UIA queries on a live element from this thread's client.
++    unsafe {
++        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
++            return true;
++        }
++        let Ok(walker) = uia.RawViewWalker() else {
++            return true;
++        };
++        let mut cur = el.clone();
++        for _ in 0..MAX_ANCESTOR_DEPTH {
++            let Ok(parent) = walker.GetParentElement(&cur) else {
++                return true;
++            };
++            let Ok(parent_pid) = parent.CurrentProcessId() else {
++                return true;
++            };
++            if parent_pid as u32 != pid {
++                return true;
++            }
++            if parent.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
++                return true;
++            }
++            cur = parent;
++        }
++        true
++    }
++}
++
++fn read_text_pattern(tp: &IUIAutomationTextPattern) -> Option<(String, Option<String>, bool)> {
++    let cap = (background::MAX_READBACK_CHARS + 1) as i32;
++    // SAFETY: read-only UIA TextPattern queries on a verified non-password element.
++    unsafe {
++        let doc = tp.DocumentRange().ok()?;
++        let doc_text = doc.GetText(cap).ok()?.to_string();
++        if doc_text.chars().count() > background::MAX_READBACK_CHARS {
++            return None;
++        }
++        let (selection, caret_at_end) = match tp.GetSelection() {
++            Ok(arr) if arr.Length().ok() == Some(1) => {
++                let sel_range = arr.GetElement(0).ok()?;
++                let sel = sel_range.GetText(cap).ok()?.to_string();
++                if sel.chars().count() > background::MAX_READBACK_CHARS {
++                    return None;
++                }
++                let at_end = sel.is_empty()
++                    && doc.Clone().is_ok_and(|tail| {
++                        tail.MoveEndpointByRange(
++                            TextPatternRangeEndpoint_Start,
++                            &sel_range,
++                            TextPatternRangeEndpoint_End,
++                        )
++                        .is_ok()
++                            && tail.GetText(2).ok().is_some_and(|t| {
++                                let s = t.to_string();
++                                s.is_empty() || s == "\r"
++                            })
++                    });
++                (Some(sel), at_end)
++            }
++            _ => (None, false),
++        };
++        Some((doc_text, selection, caret_at_end))
++    }
++}
++
++fn read_value_pattern(el: &IUIAutomationElement) -> Option<String> {
++    // SAFETY: read-only UIA ValuePattern query on a verified non-password element.
++    unsafe {
++        let vp = el
++            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
++            .ok()?;
++        let val = vp.CurrentValue().ok()?.to_string();
++        (val.chars().count() <= background::MAX_READBACK_CHARS).then_some(val)
++    }
++}
++
++impl Readback {
++    fn read_after(&self, uia: &IUIAutomation, target: TargetBinding) -> Option<String> {
++        // SAFETY: plain validity/ownership/privacy checks before reading.
++        unsafe {
++            if !IsWindow(Some(self.hwnd)).as_bool() || !owned_by(self.hwnd, target) || is_password_style(self.hwnd) {
++                return None;
++            }
++            let pid = self.element.CurrentProce
