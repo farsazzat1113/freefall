@@ -557,8 +557,9 @@ jobs:
           # IMPERATIVE), so the spoken line starts with the name.
           $text = 'Freefall, ' + $arabic
           "spoken text: $text" | Tee-Object -FilePath out/verdict.txt -Append
-          python -m edge_tts --voice ar-EG-SalmaNeural --text $text --write-media out/voice.mp3 2>&1 | Select-Object -Last 3 | Tee-Object -FilePath out/verdict.txt -Append
-          ffmpeg -y -i out/voice.mp3 -ar 16000 -ac 1 -acodec pcm_s16le out/voice.wav 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
+          python -m edge_tts --voice en-US-AriaNeural --text 'Hey Freefall,' --write-media out/name.mp3 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
+          python -m edge_tts --voice ar-EG-SalmaNeural --text $arabic --write-media out/cmd.mp3 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
+          ffmpeg -y -i out/name.mp3 -i out/cmd.mp3 -filter_complex "[0:a]aresample=16000[a0];[1:a]aresample=16000[a1];[a0][a1]concat=n=2:v=0:a=1" -ac 1 -acodec pcm_s16le out/voice.wav 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
           "wav: $((Get-Item out/voice.wav).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
       - name: Transcribe the WAV directly and print the text
         shell: pwsh
