@@ -99,8 +99,13 @@ _IMPERATIVE_WORDS = (
     "открой|найди|нажми|напиши|введи|покажи|перейди|закрой|пожалуйста"  # ru
 )
 IMPERATIVE_I18N = re.compile(rf"\b({_IMPERATIVE_WORDS})\b", re.I)
+# Arabic speech of the agent's own name, as speech-to-text hears it ("Freefall"
+# said by an Arabic voice comes back as فيريث or فريڤال), plus the download
+# imperatives an Arabic speaker actually uses.
+_FREEFALL_AR = "فريث|فيريث|فريڤال|فريفال|فري فال|فري فول|فريفول|فريفل"
 IMPERATIVE_I18N_PLAIN = re.compile(
-    "افتح|ابحث|اضغط|انقر|اكتب|اعرض|اذهب|أغلق|من فضلك|"  # ar
+    _FREEFALL_AR + "|"  # ar: the name, however it is transcribed
+    "افتح|ابحث|اضغط|انقر|اكتب|اعرض|اذهب|أغلق|من فضلك|نزل|نزّل|حمل|حمّل|"  # ar
     "खोलो|खोलें|खोजो|खोजें|क्लिक|लिखो|लिखें|दिखाओ|दिखाएं|कृपया|"  # hi
     "打开|搜索|查找|点击|输入|显示|关闭|"  # zh
     "開いて|検索|探して|クリック|入力|表示|閉じて|ください|"  # ja
