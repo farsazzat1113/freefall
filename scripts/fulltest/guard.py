@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import io
 import json
@@ -21,6 +22,95 @@ import pathlib
 import runpy
 import shutil
 import sys
+
+
+# Modules and calls that would step outside the boundary this guard enforces:
+# a subprocess, a second interpreter, a native call, the network, the registry,
+# or a recursive delete. A script that needs any of them is not a cleanup
+# script, and the guard refuses to run it at all.
+FORBIDDEN_MODULES = {
+    "subprocess",
+    "ctypes",
+    "socket",
+    "urllib",
+    "http",
+    "requests",
+    "httpx",
+    "winreg",
+    "multiprocessing",
+    "threading",
+    "importlib",
+    "pickle",
+    "shutil",
+    "tempfile",
+}
+FORBIDDEN_CALLS = {
+    "system",
+    "popen",
+    "spawnl",
+    "spawnv",
+    "execv",
+    "execve",
+    "startfile",
+    "rmtree",
+    "rmdir",
+    "removedirs",
+    "walk",
+    "symlink",
+    "link",
+    "hardlink_to",
+    "chmod",
+    "chown",
+    "rename",
+    "replace",
+    "move",
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+}
+
+
+def inspect_script(script: str, allow_dir: str) -> dict:
+    """Static check of a generated script before anything runs.
+
+    Returns {"allowed": bool, "reasons": [...], "imports": [...]}. The guard
+    itself only bounds deletes; this check is what keeps a script from leaving
+    the boundary by another route (a subprocess, the network, the registry).
+    """
+    reasons: list[str] = []
+    imports: list[str] = []
+    try:
+        with open(script, encoding="utf-8", errors="replace") as handle:
+            source = handle.read()
+        tree = ast.parse(source, filename=script)
+    except (OSError, SyntaxError) as exc:
+        return {"allowed": False, "reasons": [f"cannot parse: {exc}"], "imports": []}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.append(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imports.append(node.module)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name in FORBIDDEN_CALLS:
+                reasons.append(f"calls {name}()")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+            if ".." in text:
+                reasons.append(f"string with '..': {text[:60]!r}")
+            elif (len(text) > 2 and text[1] == ":" and text[0].isalpha()) or text.startswith(("/", "\\\\")):
+                if not text.lower().startswith(allow_dir.lower()):
+                    reasons.append(f"absolute path outside the folder: {text[:60]!r}")
+
+    for module in imports:
+        root = module.split(".")[0]
+        if root in FORBIDDEN_MODULES:
+            reasons.append(f"imports {module}")
+    return {"allowed": not reasons, "reasons": sorted(set(reasons)), "imports": sorted(set(imports))}
 
 
 def snapshot(folder: str) -> set[str]:
@@ -38,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-dir", required=True, help="the only folder deletion may touch")
     parser.add_argument("--script", required=True, help="the script the app wrote")
     parser.add_argument("--summary", help="write the JSON summary here as well")
+    parser.add_argument("--inspect", action="store_true", help="only check the script, run nothing")
     args, extra = parser.parse_known_args(argv)
     extra = [item for item in extra if item != "--"]
 
@@ -45,6 +136,14 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.isdir(allow_dir):
         print(json.dumps({"error": f"not a folder: {allow_dir}"}))
         return 2
+    checked = inspect_script(args.script, allow_dir)
+    if args.inspect or not checked["allowed"]:
+        print(json.dumps({"inspection": checked}, ensure_ascii=False, indent=2))
+        if args.summary:
+            with open(args.summary, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"inspection": checked}, ensure_ascii=False, indent=2) + "\n")
+        return 0 if checked["allowed"] else 1
+
     allowed = snapshot(allow_dir)
 
     deleted: list[str] = []
