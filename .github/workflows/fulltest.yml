@@ -117,13 +117,16 @@ jobs:
           $env:PYTHONUTF8 = '1'
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $lines = @(Get-Content scripts/fulltest/lines.txt -Encoding utf8 | Where-Object { $_.Trim() })
+          $cli = Get-Command freefall -ErrorAction SilentlyContinue
+          "freefall on path: $($cli.Source)" | Tee-Object -FilePath out/verdict.txt -Append
+          if (-not $cli) { throw "freefall is not on PATH" }
           $i = 0
           foreach ($line in $lines) {
             $i++
             (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
-            "--- command $i: $line" | Tee-Object -FilePath out/verdict.txt -Append
+            "--- command ${i}: $line" | Tee-Object -FilePath out/verdict.txt -Append
             freefall run --voice-file "out/cmd$i.wav" --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --no-confirm --max-turns 12 2>&1 | Tee-Object -FilePath "out/cmd$i.log"
-            "command $i exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+            "command ${i} exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
             Start-Sleep -Seconds 5
           }
       - name: Stop the recording and make the video
