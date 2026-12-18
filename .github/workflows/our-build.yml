@@ -207,6 +207,18 @@ jobs:
             # silent no-op is exactly what we are here to see.
             exit 0
           }
+      - name: Show the verdict on the run page
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out/verdict.txt) {
+            Get-Content out/verdict.txt >> $env:GITHUB_STEP_SUMMARY
+            Get-Content out/verdict.txt
+          } else {
+            "no verdict file was written: the smoke step stopped before it could log anything" >> $env:GITHUB_STEP_SUMMARY
+          }
+          if (Test-Path out/task.log) { "--- client log ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/task.log >> $env:GITHUB_STEP_SUMMARY }
+          if (Test-Path out/ffmpeg.log) { "--- ffmpeg ---" >> $env:GITHUB_STEP_SUMMARY; Get-Content out/ffmpeg.log -Tail 20 >> $env:GITHUB_STEP_SUMMARY }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
