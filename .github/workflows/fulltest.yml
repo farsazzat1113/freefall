@@ -99,6 +99,8 @@ jobs:
       - name: Start recording and open GitHub
         shell: pwsh
         run: |
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinMin{[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("kernel32.dll")]public static extern IntPtr GetConsoleWindow();}'
+          [WinMin]::ShowWindow([WinMin]::GetConsoleWindow(), 6) | Out-Null
           $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 1500 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 20 -movflags +frag_keyframe+empty_moov+default_base_moof out/fulltest-raw.mp4 2> out/ffmpeg.log'
           $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
