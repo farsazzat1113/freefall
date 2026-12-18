@@ -57,9 +57,12 @@ $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 
 if ($p.ExitCode -ne 0) { Die "msiexec exited $($p.ExitCode); the log is $log" }
 Say 'installed'
 
-$bin = Join-Path $env:ProgramFiles 'Freefall\bin'
+$root = Join-Path $env:ProgramFiles 'Freefall'
+$bin = Join-Path $root 'bin'
 $exe = Join-Path $bin 'freefall-windows.exe'
+$py = Join-Path $root 'brain\python\python.exe'
 if (-not (Test-Path -LiteralPath $exe)) { Die "the client is missing at $exe" }
+if (-not (Test-Path -LiteralPath $py)) { Die "the bundled brain is missing at $py" }
 $env:PATH = "$bin;$env:PATH"
 
 # ---------------------------------------------------------------- 3. the config
@@ -85,9 +88,10 @@ Say 'the key is in HKCU\Environment (GEMINI_API_KEY), readable only by this acco
 
 # ---------------------------------------------------------------- 5. the speech model
 Say "installing the on-device speech model ($SpeechModel, this downloads about half a gigabyte once)"
-& freefall speech-model install $SpeechModel 2>&1 | ForEach-Object { Write-Host "   $_" }
-if ($LASTEXITCODE -ne 0) { Die "the speech model install failed ($LASTEXITCODE)" }
-$status = (& freefall speech-model status 2>&1) -join ' '
+# The MSI ships the brain as a bundled python; there is no `freefall` on PATH.
+& $py -I -B -m freefall.cli speech-model install $SpeechModel 2>&1 | ForEach-Object { Write-Host "   $_" }
+if ($LASTEXITCODE -ne 0) { Die "the speech model install failed ($LASTEXITCODE). If it says the local speech extra is missing, this build of the brain does not include on-device speech; voice would then need a hosted speech-to-text key." }
+$status = (& $py -I -B -m freefall.cli speech-model status 2>&1) -join ' '
 if ($status -notmatch [regex]::Escape($SpeechModel)) { Die "the speech model does not report as installed: $status" }
 Say 'the speech model is installed'
 
@@ -106,7 +110,7 @@ if ([string]::IsNullOrWhiteSpace($text)) { Die 'the model answered with nothing'
 Say "the model answered: $($text.Trim())"
 
 Say 'one real agent turn through the app itself'
-$turn = & $exe --text 'say ready' --mode dry-run 2>&1
+$turn = & $exe --text 'say ready' --mode dry-run --yes 2>&1
 $code = $LASTEXITCODE
 $turn | Select-Object -Last 8 | ForEach-Object { Write-Host "   $_" }
 if ($code -ne 0) { Die "the app could not run a turn (exit $code)" }
