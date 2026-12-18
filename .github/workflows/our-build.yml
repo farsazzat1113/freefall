@@ -68,6 +68,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The patch's own end-to-end test. It builds two real Win32 windows on the
+  # runner, one holding an Edit and one a RichEdit child, and types into them
+  # through the background path while neither is focused. Self-contained: no
+  # brain, no provider, no key.
+  windows-e2e:
+    name: windows-e2e
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (pinned)
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Apply the input patch under test
+        shell: bash
+        run: git apply --verbose fix-1-input.patch
+      - name: Compile the Windows e2e tests
+        shell: pwsh
+        working-directory: clients/windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --test e2e_windows --no-run
+          if ($LASTEXITCODE -ne 0) { throw "the e2e tests do not compile (cargo exit $LASTEXITCODE)" }
+      - name: Type into an unfocused Edit and RichEdit child
+        shell: pwsh
+        working-directory: clients/windows
+        env:
+          FREEFALL_WINDOWS_E2E: "1"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --test e2e_windows background_typing_delivers -- --test-threads=1 --nocapture 2>&1 |
+            Tee-Object -FilePath e2e.log
+          $code = $LASTEXITCODE
+          Get-Content e2e.log | Select-Object -Last 40 >> $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) { throw "the background typing e2e failed (cargo exit $code)" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: freefall-windows-e2e
+          path: clients/windows/e2e.log
+          if-no-files-found: warn
+          retention-days: 7
+
   linux-appimage:
     name: linux-appimage
     runs-on: ubuntu-latest
@@ -122,6 +169,9 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
+      - name: Apply the input patch under test
+        shell: bash
+        run: git apply --verbose fix-1-input.patch
       - name: ffmpeg (not on the Windows runner image by default)
         shell: pwsh
         run: |
@@ -231,9 +281,20 @@ jobs:
             $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
             $doc = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
             if ($doc) {
-              $vp = $doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-              $typed = $vp.Current.Value
-            } else { $typed = "<no document control found>" }
+              # ValuePattern comes back empty on Notepad's RichEditD2DPT even
+              # while it shows text: run 21 printed "Notepad holds: []" and the
+              # recording plainly showed the line. TextPattern is the honest read.
+              $typed = ""
+              try { $typed = $doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+              if ([string]::IsNullOrWhiteSpace($typed)) {
+                try {
+                  $tp = $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+                  $typed = $tp.DocumentRange.GetText(-1)
+                } catch {
+                  if ([string]::IsNullOrWhiteSpace($typed)) { $typed = "<could not read the text: $($_.Exception.Message)>" }
+                }
+              }
+            } else { $typed = "<Notepad has no document control>" }
           } catch {
             $typed = "<could not read Notepad: $($_.Exception.Message)>"
           }
