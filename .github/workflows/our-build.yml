@@ -167,15 +167,13 @@ jobs:
       - name: Start recording the desktop with a caption bar
         shell: pwsh
         run: |
-          # drawtext reads the caption file every frame (reload=1), so each
-          # stage below just rewrites out/caption.txt. The font is copied next
-          # to the filter so no drive letter (and its escaping) is involved.
-          Copy-Item -LiteralPath "C:/Windows/Fonts/arial.ttf" -Destination out/arial.ttf
-          "drawtext=fontfile=arial.ttf:textfile=out/caption.txt:reload=1:fontcolor=white:fontsize=30:box=1:boxcolor=black@0.65:boxborderw=12:x=30:y=30" |
-            Set-Content -LiteralPath out/filters.txt -Encoding ascii
+          # Captions are drawn later if at all: a drawtext filter on the
+          # runner crashed ffmpeg outright (exit 0xABAD1DEA), and a video
+          # without captions beats no video. The stage list below, with
+          # timestamps, is the map from time to stage.
           "1/6 Freefall smoke: installing" | Set-Content -LiteralPath out/caption.txt -Encoding ascii
-          "stage 1/6: start" | Tee-Object -FilePath out/verdict.txt -Append
-          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","300","-filter_script:v","out/filters.txt","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
+          "stage 1/6: start $((Get-Date).ToString('HH:mm:ss'))" | Tee-Object -FilePath out/verdict.txt -Append
+          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","300","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
           $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
           "recording started, ffmpeg pid $($ff.Id)" | Tee-Object -FilePath out/verdict.txt -Append
           Start-Sleep -Seconds 4
