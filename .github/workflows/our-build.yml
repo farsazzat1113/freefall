@@ -556,6 +556,11 @@ jobs:
           python -m edge_tts --voice ar-EG-SalmaNeural --text $text --write-media out/voice.mp3 2>&1 | Select-Object -Last 3 | Tee-Object -FilePath out/verdict.txt -Append
           ffmpeg -y -i out/voice.mp3 -ar 16000 -ac 1 -acodec pcm_s16le out/voice.wav 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
           "wav: $((Get-Item out/voice.wav).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Transcribe the WAV directly and print the text
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -c 'import asyncio; from freefall.config import load_config; from freefall.audio.stt import make_stt; from freefall.audio.sources import read_wav; cfg = load_config(None, {}); stt = make_stt("whisper:small", cfg); pcm, rate = read_wav("out/voice.wav"); print("wav:", len(pcm), "bytes at", rate, "Hz"); print("TRANSCRIPT:", repr(asyncio.run(stt.transcribe(pcm, rate))))' 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
       - name: Serve a small file and clear Downloads
         shell: pwsh
         run: |
