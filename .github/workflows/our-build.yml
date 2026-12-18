@@ -90,7 +90,7 @@ jobs:
         run: |
           # The patch is kept as .part files: a single 75 KB file did not get
           # through the browser upload, and the parts reassemble byte for byte.
-          cat fix-1-input.patch.part00 fix-1-input.patch.part01 fix-1-input.patch.part02 > fix-1-input.patch
+          cat pp00.part pp01.part pp02.part > fix-1-input.patch
           sha256sum fix-1-input.patch
           git apply --verbose fix-1-input.patch
       - name: Compile the Windows e2e tests
@@ -179,7 +179,7 @@ jobs:
         run: |
           # The patch is kept as .part files: a single 75 KB file did not get
           # through the browser upload, and the parts reassemble byte for byte.
-          cat fix-1-input.patch.part00 fix-1-input.patch.part01 fix-1-input.patch.part02 > fix-1-input.patch
+          cat pp00.part pp01.part pp02.part > fix-1-input.patch
           sha256sum fix-1-input.patch
           git apply --verbose fix-1-input.patch
       - name: ffmpeg (not on the Windows runner image by default)
