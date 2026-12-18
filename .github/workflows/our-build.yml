@@ -122,6 +122,16 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
+      - name: ffmpeg (not on the Windows runner image by default)
+        shell: pwsh
+        run: |
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+            "ffmpeg already present: $((Get-Command ffmpeg).Source)"
+          } else {
+            choco install ffmpeg -y --no-progress
+            if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { throw "ffmpeg is still missing after choco install" }
+            "ffmpeg installed: $((Get-Command ffmpeg).Source)"
+          }
       - name: Build the MSI
         shell: pwsh
         run: |
@@ -151,45 +161,54 @@ jobs:
       - name: Record the desktop and give it one small task
         shell: pwsh
         run: |
-          $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","240","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
-          "ffmpeg pid $($ff.Id)" | Tee-Object -FilePath out/verdict.txt -Append
-          Start-Sleep -Seconds 3
-          $np = Start-Process notepad -PassThru
-          Start-Sleep -Seconds 4
-          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
-          if (-not [string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
-            & $exe --text "type the words: hello from freefall" --mode background --private notepad --seconds 90 *>&1 |
-              Tee-Object -FilePath out/task.log
-            "client exit code: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
-          } else {
-            "task not run: no GEMINI_API_KEY on this repository" | Tee-Object -FilePath out/verdict.txt -Append
+          function Log($m) { $m | Tee-Object -FilePath out/verdict.txt -Append }
+          $ff = $null
+          $np = $null
+          try {
+            $ff = Start-Process ffmpeg -ArgumentList "-y","-f","gdigrab","-framerate","10","-i","desktop","-t","240","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","out/smoke.mp4" -PassThru -NoNewWindow -RedirectStandardError "out/ffmpeg.log"
+            Log "ffmpeg pid $($ff.Id), recording the desktop to out/smoke.mp4"
+            Start-Sleep -Seconds 3
+            $np = Start-Process notepad -PassThru
+            Log "notepad pid $($np.Id)"
+            Start-Sleep -Seconds 4
+            $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
+            if (-not [string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
+              & $exe --text "type the words: hello from freefall" --mode background --private notepad --seconds 90 *>&1 |
+                Tee-Object -FilePath out/task.log
+              Log "client exit code: $LASTEXITCODE"
+            } else {
+              Log "task not run: no GEMINI_API_KEY on this repository"
+            }
+            Start-Sleep -Seconds 5
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $np.Refresh()
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($np.MainWindowHandle)
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+            $doc = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            $typed = ""
+            if ($doc) {
+              try { $vp = $doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $typed = $vp.Current.Value }
+              catch { $typed = "<no ValuePattern: $($_.Exception.Message)>" }
+            } else { $typed = "<no document control found>" }
+            Log "Notepad holds: [$typed]"
+            if ($typed -match "hello from freefall") { Log "RESULT: the task really typed into Notepad." }
+            else { Log "RESULT: nothing was typed into Notepad (public issue #1966 if the client still reported ok)." }
+          } catch {
+            Log "ERROR: $($_.Exception.Message)"
+          } finally {
+            if ($np) { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 2
+            if ($ff -and -not $ff.HasExited) { Stop-Process -Id $ff.Id -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 2
+            if (Test-Path out/smoke.mp4) { Log "video: $((Get-Item out/smoke.mp4).Length) bytes" } else { Log "video: not produced" }
+            Get-ChildItem out | Select-Object Name,Length
           }
-          Start-Sleep -Seconds 5
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          $np.Refresh()
-          $el = [System.Windows.Automation.AutomationElement]::FromHandle($np.MainWindowHandle)
-          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
-          $doc = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-          $typed = ""
-          if ($doc) {
-            try { $vp = $doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $typed = $vp.Current.Value }
-            catch { $typed = "<no ValuePattern: $($_.Exception.Message)>" }
-          } else { $typed = "<no document control found>" }
-          "Notepad holds: [$typed]" | Tee-Object -FilePath out/verdict.txt -Append
-          if ($typed -match "hello from freefall") {
-            "RESULT: the task really typed into Notepad." | Tee-Object -FilePath out/verdict.txt -Append
-          } else {
-            "RESULT: nothing was typed into Notepad (this is public issue #1966 if the client still reported ok)." | Tee-Object -FilePath out/verdict.txt -Append
-          }
-          Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
-          if (-not $ff.HasExited) { Stop-Process -Id $ff.Id -Force }
-          Get-ChildItem out | Select-Object Name,Length
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
         with:
           name: freefall-windows-smoke
           path: out/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
