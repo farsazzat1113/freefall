@@ -178,10 +178,18 @@ jobs:
           if ($script) {
             "--- the script the app wrote: $($script.Name)" | Tee-Object -FilePath out/verdict.txt -Append
             Get-Content -LiteralPath $script.FullName | Tee-Object -FilePath out/verdict.txt -Append
-            "--- guarded preview (no arguments)" | Tee-Object -FilePath out/verdict.txt -Append
-            python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --summary out/guard-preview.json 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
-            "--- guarded apply (--apply)" | Tee-Object -FilePath out/verdict.txt -Append
-            python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --summary out/guard-apply.json -- --apply 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+            "--- inspection of the script before anything runs" | Tee-Object -FilePath out/verdict.txt -Append
+            python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --inspect --summary out/guard-inspect.json 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+            $inspected = ($LASTEXITCODE -eq 0)
+            "inspection passed: $inspected" | Tee-Object -FilePath out/verdict.txt -Append
+            if ($inspected) {
+              "--- guarded preview (no arguments)" | Tee-Object -FilePath out/verdict.txt -Append
+              python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --summary out/guard-preview.json 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+              "--- guarded apply (--apply)" | Tee-Object -FilePath out/verdict.txt -Append
+              python scripts/fulltest/guard.py --allow-dir $demo --script $script.FullName --summary out/guard-apply.json -- --apply 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+            } else {
+              "inspection refused the script, so no apply run: the proof stays preview-only" | Tee-Object -FilePath out/verdict.txt -Append
+            }
           } else { "no .py on the Desktop: the app did not save a script" | Tee-Object -FilePath out/verdict.txt -Append }
           "after: $(((Get-ChildItem -LiteralPath $demo -Force -ErrorAction SilentlyContinue).Name) -join ', ')" | Tee-Object -FilePath out/verdict.txt -Append
           "kept file still there: $(Test-Path -LiteralPath (Join-Path $env:TEMP 'freefall-keepme.txt'))" | Tee-Object -FilePath out/verdict.txt -Append
