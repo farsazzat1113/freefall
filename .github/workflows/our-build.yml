@@ -202,6 +202,10 @@ jobs:
             Start-Sleep -Seconds 2
             if (Test-Path out/smoke.mp4) { Log "video: $((Get-Item out/smoke.mp4).Length) bytes" } else { Log "video: not produced" }
             Get-ChildItem out | Select-Object Name,Length
+            if (Test-Path out/verdict.txt) { Get-Content out/verdict.txt >> $env:GITHUB_STEP_SUMMARY }
+            # The verdict, not the exit code, is the result of this job: a
+            # silent no-op is exactly what we are here to see.
+            exit 0
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
