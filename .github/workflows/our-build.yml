@@ -456,6 +456,163 @@ jobs:
           "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/demo.mp4" | Tee-Object -FilePath out/verdict.txt -Append
           "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/demo.mp4" >> $env:GITHUB_STEP_SUMMARY
 
+  # Voice intake, tested headlessly. A stock windows-latest runner has no
+  # microphone, so the spoken command is synthetic Egyptian Arabic speech
+  # (edge-tts, ar-EG voice) fed through --voice-file, which is the same
+  # pipeline a microphone uses: WAV -> VAD -> speech-to-text -> the brain.
+  windows-voice:
+    name: windows-voice
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: ffmpeg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          "ffmpeg: $((Get-Command ffmpeg).Source)" | Tee-Object -FilePath out/verdict.txt
+      - name: Install the brain with the on-device speech extra
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -m pip install --disable-pip-version-check -e ".[local-stt]" 2>&1 | Select-Object -Last 5
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          python -c "import onnx_asr, onnxruntime, numpy; print('speech extras ok')" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Download the on-device speech model (whisper:small, multilingual)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          freefall speech-model install whisper:small 2>&1 | Select-Object -Last 6 | Tee-Object -FilePath out/verdict.txt -Append
+          "speech-model exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          freefall speech-model status 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Build and install the MSI, point it at Gemini
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
+          $msi = (Resolve-Path "clients/windows/packaging/out/Freefall-$version-x64.msi").Path
+          $p = Start-Process msiexec -ArgumentList "/i", $msi, "/qn", "/norestart" -Wait -PassThru
+          "msiexec exit code: $($p.ExitCode)" | Tee-Object -FilePath out/verdict.txt -Append
+          if ($p.ExitCode -ne 0) { throw "msiexec exited $($p.ExitCode)" }
+          $dir = Join-Path $env:USERPROFILE ".config/freefall"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          'provider = "gemini:gemini-3.1-flash-lite"' | Set-Content -LiteralPath (Join-Path $dir "config.toml") -Encoding ascii
+          if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) { throw "no GEMINI_API_KEY" }
+          "key present (value never printed)" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Make the Egyptian Arabic speech (synthetic, no microphone)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -m pip install --disable-pip-version-check edge-tts 2>&1 | Select-Object -Last 2
+          $text = [char]0x646E + [char]0x0632 + [char]0x0651 + [char]0x0644 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0645 + [char]0x0644 + [char]0x0641 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0635 + [char]0x063A + [char]0x064A + [char]0x0631
+          "spoken text: $text" | Tee-Object -FilePath out/verdict.txt -Append
+          python -m edge_tts --voice ar-EG-SalmaNeural --text $text --write-media out/voice.mp3 2>&1 | Select-Object -Last 3 | Tee-Object -FilePath out/verdict.txt -Append
+          ffmpeg -y -i out/voice.mp3 -ar 16000 -ac 1 -acodec pcm_s16le out/voice.wav 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
+          "wav: $((Get-Item out/voice.wav).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Serve a small file and clear Downloads
+        shell: pwsh
+        run: |
+          $dir = "$env:TEMP\freefall-serve"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $line = 'Freefall voice demo text on a Windows runner.' + "`r`n"
+          Set-Content -LiteralPath "$dir\demo.txt" -Value ($line * 2600) -Encoding ascii -NoNewline
+          Compress-Archive -Path "$dir\demo.txt" -DestinationPath "$dir\demo.zip" -Force
+          "serving $((Get-Item "$dir\demo.zip").Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+          $srv = Start-Process (Get-Command python).Source -ArgumentList '-m','http.server','8000','--bind','127.0.0.1','--directory',$dir -PassThru -WindowStyle Hidden
+          $srv.Id | Out-File -Encoding ascii out/httpserver.pid
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          New-Item -ItemType Directory -Force -Path $dl | Out-Null
+          Get-ChildItem -LiteralPath $dl -Force | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
+          $page = '<!doctype html><meta charset="utf-8"><title>Freefall voice demo</title><body style="font:20px Segoe UI"><h1>Download</h1><p><a id="dl" href="http://127.0.0.1:8000/demo.zip" style="font-size:32px">demo.zip - the small file</a></p></body>'
+          Set-Content -LiteralPath "$dir\index.html" -Value $page -Encoding utf8
+          "page written" | Tee-Object -FilePath out/verdict.txt -Append
+      - name: Start the recording and open the page
+        shell: pwsh
+        run: |
+          $rec = 'ffmpeg -y -f gdigrab -framerate 10 -video_size 1024x768 -i desktop -t 240 -c:v libx264 -preset ultrafast -pix_fmt yuv420p out/voice-raw.mp4 2> out/ffmpeg.log & echo %ERRORLEVEL% > out/ffmpeg.exit'
+          (Get-Date).ToString('o') | Set-Content -LiteralPath out/recstart.txt -Encoding ascii
+          $ff = Start-Process cmd -ArgumentList '/c', $rec -PassThru -WindowStyle Hidden
+          $ff.Id | Out-File -Encoding ascii out/ffmpeg.pid
+          Start-Sleep -Seconds 5
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+          Start-Process $edge -ArgumentList "--new-window","http://127.0.0.1:8000/index.html","--start-maximized" | Out-Null
+          Start-Sleep -Seconds 8
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+      - name: Speak the command into the same path the microphone uses
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $wav = (Resolve-Path out/voice.wav).Path
+          freefall run --voice-file $wav --stt whisper:small --stt-language ar --live --yes-live --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
+          "voice run exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Get-Content out/voice.log | Select-Object -First 40 | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 5
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          Get-ChildItem -LiteralPath $dl -Force | ForEach-Object { "downloads: $($_.Name) $($_.Length) bytes" } | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Process explorer.exe $dl | Out-Null
+          Start-Sleep -Seconds 10
+      - name: Say what happened and stop the recording
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $dl = Join-Path $env:USERPROFILE 'Downloads'
+          $got = Get-ChildItem -LiteralPath $dl -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'demo*' } | Select-Object -First 1
+          if ($got) { "RESULT: the spoken command downloaded $($got.Name), $($got.Length) bytes." | Tee-Object -FilePath out/verdict.txt -Append } else { "RESULT: nothing arrived in Downloads from the spoken command." | Tee-Object -FilePath out/verdict.txt -Append }
+          if (Test-Path out/voice.log) { "--- voice log tail ---" | Tee-Object -FilePath out/verdict.txt -Append; Get-Content out/voice.log -Tail 25 | Tee-Object -FilePath out/verdict.txt -Append }
+          if (Test-Path out/httpserver.pid) { Stop-Process -Id (Get-Content out/httpserver.pid) -Force -ErrorAction SilentlyContinue }
+          if (Test-Path out/ffmpeg.pid) {
+            $ffpid = Get-Content out/ffmpeg.pid
+            $proc = Get-Process -Id $ffpid -ErrorAction SilentlyContinue
+            if ($proc) { $proc | Wait-Process -Timeout 260 -ErrorAction SilentlyContinue }
+            if (Get-Process -Id $ffpid -ErrorAction SilentlyContinue) { Stop-Process -Id $ffpid -Force -ErrorAction SilentlyContinue }
+            if (Test-Path out/ffmpeg.exit) { "ffmpeg exit code: $(Get-Content out/ffmpeg.exit)" | Tee-Object -FilePath out/verdict.txt -Append }
+          }
+          if (Test-Path out/voice-raw.mp4) {
+            "raw video: $((Get-Item out/voice-raw.mp4).Length) bytes" | Tee-Object -FilePath out/verdict.txt -Append
+            $dur = [math]::Min(110, (ffprobe -v error -show_entries format=duration -of csv=p=0 out/voice-raw.mp4 2>&1))
+            "raw duration: $dur" | Tee-Object -FilePath out/verdict.txt -Append
+            Copy-Item out/voice-raw.mp4 out/voice.mp4 -Force
+          }
+      - name: Show the verdict and keep the evidence
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out/verdict.txt) { Get-Content out/verdict.txt >> $env:GITHUB_STEP_SUMMARY; Get-Content out/verdict.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: freefall-windows-voice
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Publish the voice recording
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          if (-not (Test-Path out/voice.mp4)) { "no video" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
+          $tag = "voice-${{ github.run_number }}"
+          gh release create $tag out/voice.mp4 --repo $env:GITHUB_REPOSITORY --title "Freefall voice demo ${{ github.run_number }}" --notes "Synthetic Egyptian Arabic speech fed through --voice-file (the microphone path), on-device whisper:small, then the app acts on the transcript." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/voice.mp4" | Tee-Object -FilePath out/verdict.txt -Append
+
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
 # uncomment this job (it is upstream's own DMG script, ad-hoc signed).
 #
