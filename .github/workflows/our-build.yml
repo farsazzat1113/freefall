@@ -276,7 +276,11 @@ jobs:
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win2{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Freefall demo*' } | Select-Object -First 1
+          $b = $null
+          for ($i = 0; $i -lt 15 -and -not $b; $i++) {
+            $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Freefall demo*' } | Select-Object -First 1
+            if (-not $b) { Start-Sleep -Seconds 3 }
+          }
           "browser windows: $((Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle }) -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
           if ($b) {
             (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
@@ -319,7 +323,11 @@ jobs:
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Win3{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
-          $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*message box*' } | Select-Object -First 1
+          $b = $null
+          for ($i = 0; $i -lt 15 -and -not $b; $i++) {
+            $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*message box*' } | Select-Object -First 1
+            if (-not $b) { Start-Sleep -Seconds 3 }
+          }
           if ($b) {
             (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
             Start-Sleep -Seconds 1
@@ -545,7 +553,11 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           python -m pip install --disable-pip-version-check edge-tts 2>&1 | Select-Object -Last 2
-          $text = [char]0x646E + [char]0x0632 + [char]0x0651 + [char]0x0644 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0645 + [char]0x0644 + [char]0x0641 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0635 + [char]0x063A + [char]0x064A + [char]0x0631
+          $arabic = [char]0x646E + [char]0x0632 + [char]0x0651 + [char]0x0644 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0645 + [char]0x0644 + [char]0x0641 + ' ' + [char]0x0627 + [char]0x0644 + [char]0x0635 + [char]0x063A + [char]0x064A + [char]0x0631
+          # The offline decider treats a sentence as addressed to the agent only
+          # when it carries a known imperative or the name (decide/local.py,
+          # IMPERATIVE), so the spoken line starts with the name.
+          $text = 'Freefall, ' + $arabic
           "spoken text: $text" | Tee-Object -FilePath out/verdict.txt -Append
           python -m edge_tts --voice ar-EG-SalmaNeural --text $text --write-media out/voice.mp3 2>&1 | Select-Object -Last 3 | Tee-Object -FilePath out/verdict.txt -Append
           ffmpeg -y -i out/voice.mp3 -ar 16000 -ac 1 -acodec pcm_s16le out/voice.wav 2>&1 | Select-Object -Last 2 | Tee-Object -FilePath out/verdict.txt -Append
