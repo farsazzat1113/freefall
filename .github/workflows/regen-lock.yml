@@ -1,0 +1,54 @@
+# Regenerate the brain hash locks (scripts/brain-lock.txt and
+# scripts/brain-lock-windows.txt) from pyproject.toml, then commit them.
+#
+# Added by us on top of upstream: the Windows lock was generated without the
+# local-stt extra, so the MSI's bundled brain had no on-device speech. This
+# workflow runs the project's own generator (scripts/dmg_brain.py lock, which
+# needs uv) and commits the result, so the MSI build picks the extra up.
+name: regen-lock
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/dmg_brain.py"
+      - "pyproject.toml"
+
+permissions:
+  contents: write
+
+jobs:
+  lock:
+    name: regenerate the locks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+      - name: Regenerate the locks
+        run: |
+          uv --version
+          python scripts/dmg_brain.py lock
+      - name: Check both locks match the pins
+        run: |
+          python scripts/dmg_brain.py check-lock --target macos
+          python scripts/dmg_brain.py check-lock --target windows
+      - name: How big the Windows brain got
+        run: |
+          echo "windows lock lines: $(wc -l < scripts/brain-lock-windows.txt)"
+          grep -icE '^(onnxruntime|onnx-asr|numpy)==' scripts/brain-lock-windows.txt || true
+          grep -iE '^(onnxruntime|onnx-asr|numpy)==' scripts/brain-lock-windows.txt >> $GITHUB_STEP_SUMMARY || true
+      - name: Commit the regenerated lock
+        run: |
+          if git diff --quiet -- scripts/brain-lock.txt scripts/brain-lock-windows.txt; then
+            echo "locks unchanged" >> $GITHUB_STEP_SUMMARY
+            exit 0
+          fi
+          git config user.name "freefall-lock"
+          git config user.email "freefall-lock@users.noreply.github.com"
+          git add scripts/brain-lock.txt scripts/brain-lock-windows.txt
+          git commit -m "locks: regenerate with the local-stt extra for the Windows brain"
+          git push
