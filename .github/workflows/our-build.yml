@@ -268,7 +268,9 @@ jobs:
         run: |
           $demo = $env:DEMO_DIR
           $uri = 'file:///' + (($demo -replace '\\','/')) + '/name.html'
-          Start-Process $uri | Out-Null
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
           Start-Sleep -Seconds 8
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
@@ -312,7 +314,9 @@ jobs:
         run: |
           $demo = $env:DEMO_DIR
           $uri = 'file:///' + (($demo -replace '\\','/')) + '/message.html'
-          Start-Process $uri | Out-Null
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+          Start-Process $edge -ArgumentList "--new-window", $uri, "--no-first-run", "--start-maximized", "--user-data-dir=$env:TEMP\ffedge" | Out-Null
           Start-Sleep -Seconds 8
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
@@ -561,7 +565,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $lines = @(
-            'import asyncio',
+            'import asyncio, json',
             'from freefall.config import load_config',
             'from freefall.audio.stt import make_stt',
             'from freefall.audio.sources import read_wav',
@@ -574,7 +578,7 @@ jobs:
             '            setattr(cfg, attr, lang)',
             '    try:',
             '        stt = make_stt("whisper:small", cfg)',
-            '        print("lang", lang, "->", repr(asyncio.run(stt.transcribe(pcm, rate))))',
+            '        print("lang", lang, "->", json.dumps(asyncio.run(stt.transcribe(pcm, rate))))',
             '    except Exception as exc:',
             '        print("lang", lang, "failed:", exc)'
           )
@@ -618,6 +622,9 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $ErrorActionPreference = 'Continue'
           $env:PATH = "$env:ProgramFiles\Freefall\bin;$env:PATH"
+          $env:PYTHONIOENCODING = 'utf-8'
+          $env:PYTHONUTF8 = '1'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           "client on path: $((Get-Command freefall-windows.exe -ErrorAction SilentlyContinue).Source)" | Tee-Object -FilePath out/verdict.txt -Append
           $wav = (Resolve-Path out/voice.wav).Path
           freefall run --voice-file $wav --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
