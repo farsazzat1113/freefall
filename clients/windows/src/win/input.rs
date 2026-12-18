@@ -16,7 +16,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
-    KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
+    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW,
+    SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
@@ -133,16 +134,56 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                 post(h, msg, vk as usize, background::key_lparam(msg, scan, extended))?;
             }
             Msg::Char { unit } => {
-                let h = match focus {
-                    Some(h) => h,
-                    None => *focus.insert(focus_window(target)?),
-                };
-                post(h, background::WM_CHAR, unit as usize, 1)?;
+                // A posted WM_CHAR is ignored by many modern controls (Notepad's
+                // edit area among them), so a run reported success while nothing
+                // was typed (public #1966). When the bound app is in front, send
+                // the character as a real unicode keystroke, which every control
+                // accepts; with the app in the background keep the posted
+                // message, the only thing we may do without touching the
+                // keyboard of whatever is in front.
+                // SAFETY: a plain query, no side effect.
+                let fg = unsafe { GetForegroundWindow() };
+                if owned_by(fg, target) {
+                    send_unicode_unit(unit)?;
+                } else {
+                    let h = match focus {
+                        Some(h) => h,
+                        None => *focus.insert(focus_window(target)?),
+                    };
+                    post(h, background::WM_CHAR, unit as usize, 1)?;
+                }
             }
             Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
         }
     }
     Ok("pid-events")
+}
+
+/// One character as a real unicode keystroke (KEYEVENTF_UNICODE), the path
+/// every edit control accepts. Used when the bound app is in front, where a
+/// posted WM_CHAR is silently dropped by modern controls (public #1966).
+fn send_unicode_unit(unit: u16) -> Result<(), String> {
+    let down = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0),
+                wScan: unit,
+                dwFlags: KEYEVENTF_UNICODE,
+                time: 0,
+                dwExtraInfo: EXTRA_INFO,
+            },
+        },
+    };
+    let mut up = down;
+    up.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+    let records = [down, up];
+    // SAFETY: a valid array of INPUT records of the size we pass.
+    let sent = unsafe { SendInput(&records, size_of::<INPUT>() as i32) };
+    if sent != records.len() as u32 {
+        return Err("input: the unicode keystroke was refused".into());
+    }
+    Ok(())
 }
 
 fn input(r: &Record) -> Option<INPUT> {
