@@ -560,7 +560,28 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          python -c 'import asyncio; from freefall.config import load_config; from freefall.audio.stt import make_stt; from freefall.audio.sources import read_wav; cfg = load_config(None, {}); stt = make_stt("whisper:small", cfg); pcm, rate = read_wav("out/voice.wav"); print("wav:", len(pcm), "bytes at", rate, "Hz"); print("TRANSCRIPT:", repr(asyncio.run(stt.transcribe(pcm, rate))))' 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          $lines = @(
+            'import asyncio',
+            'from freefall.config import load_config',
+            'from freefall.audio.stt import make_stt',
+            'from freefall.audio.sources import read_wav',
+            'pcm, rate = read_wav("out/voice.wav")',
+            'print("wav:", len(pcm), "bytes at", rate, "Hz")',
+            'for lang in ("ar", "auto", None):',
+            '    cfg = load_config(None, {})',
+            '    for attr in ("stt_language", "language"):',
+            '        if hasattr(cfg, attr):',
+            '            setattr(cfg, attr, lang)',
+            '    try:',
+            '        stt = make_stt("whisper:small", cfg)',
+            '        print("lang", lang, "->", repr(asyncio.run(stt.transcribe(pcm, rate))))',
+            '    except Exception as exc:',
+            '        print("lang", lang, "failed:", exc)'
+          )
+          Set-Content -LiteralPath out/probe.py -Value $lines -Encoding utf8
+          python out/probe.py 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
+          "edge exe: $((Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")) $((Test-Path "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"))" | Tee-Object -FilePath out/verdict.txt -Append
+          "browsers on the image: $((Get-Command msedge.exe, chrome.exe, firefox.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
       - name: Serve a small file and clear Downloads
         shell: pwsh
         run: |
