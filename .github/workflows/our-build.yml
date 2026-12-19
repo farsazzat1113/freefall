@@ -190,6 +190,12 @@ jobs:
             freefall orb --render "out/orb-$st.png" --state $st --size 96 | Tee-Object -FilePath out/orb-verdict.txt -Append
             if ($LASTEXITCODE -ne 0) { throw "rendering $st failed" }
           }
+      - name: Try the window in the foreground first, so a crash is readable
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          freefall orb --state listening --seconds 3 2>&1 | Tee-Object -FilePath out/orb-verdict.txt -Append
+          "foreground orb exit: $LASTEXITCODE" | Tee-Object -FilePath out/orb-verdict.txt -Append
       - name: Put it on screen and check where it is
         shell: pwsh
         run: |
@@ -198,7 +204,8 @@ jobs:
           'idle' | Set-Content -LiteralPath $stateFile -Encoding ascii
           $p = Start-Process -FilePath (Get-Command freefall).Source `
             -ArgumentList @('orb', '--state-file', $stateFile, '--seconds', '40', '--size', '96', '--margin', '18') `
-            -PassThru -WindowStyle Hidden
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput out/orb-run.log -RedirectStandardError out/orb-run.err
           $p.Id | Out-File -Encoding ascii out/orb.pid
           Start-Sleep -Seconds 6
           'listening' | Set-Content -LiteralPath $stateFile -Encoding ascii
@@ -215,6 +222,8 @@ jobs:
             public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
           }
           "@
+          Get-Content out/orb-run.log -ErrorAction SilentlyContinue | Tee-Object -FilePath out/orb-verdict.txt -Append
+          Get-Content out/orb-run.err -ErrorAction SilentlyContinue | Tee-Object -FilePath out/orb-verdict.txt -Append
           $h = [OrbWin]::FindWindow("FreefallOrb", $null)
           "window handle: $h" | Tee-Object -FilePath out/orb-verdict.txt -Append
           if ($h -eq [IntPtr]::Zero) { throw "no FreefallOrb window on screen" }
