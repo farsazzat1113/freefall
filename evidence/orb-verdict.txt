@@ -6,13 +6,4 @@ wrote out/orb-speaking.png (speaking, 96px)
 wrote out/orb-error.png (error, 96px)
 freefall orb: on screen at 464,18 (96px), state listening
 foreground orb exit: 0
-microphones: 0
-speakers: 0
-microphones: 0
-speakers: 0
-wrote out/tone.wav (48000 bytes of PCM)
-tone file: 48044 bytes
-microphones: 0
-speakers: 0
-no speaker would play the tone
-tone attempt exit: 1
+freefall orb: on screen at 464,18 (96px), state idle
