@@ -96,7 +96,7 @@
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
-                 Value="Freefall is installed and its floating icon is on screen: talk to it. The console is in the Start menu."
+                 Value="Freefall is in [INSTALLFOLDER] and its icon is on screen now: talk to it."
                  After="CostFinalize"
                  Sequence="ui" />
     <!-- The installer starts the agent itself when it finishes: the icon is
