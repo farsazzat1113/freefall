@@ -50,10 +50,21 @@
       <Component Id="StartMenuEntry" Guid="3F6C1B7A-9D2E-4E51-A8C4-6B0F2D9E7C13">
         <Shortcut Id="FreefallStart"
                   Name="Freefall"
-                  Description="Start the Freefall brain and give it tasks"
-                  Target="[INSTALLFOLDER]freefall.cmd"
+                  Description="Freefall's floating icon: talk to it"
+                  Target="[INSTALLFOLDER]brain\python\pythonw.exe"
+                  Arguments="-I -B -m freefall agent"
                   WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <!-- The console stays, as its own clearly-named entry: pythonw.exe above
+           keeps the icon's entry free of a console window. -->
+      <Component Id="StartMenuConsole" Guid="A7D3C9E1-4B62-4F80-9C15-2E7D4B8A6F03">
+        <Shortcut Id="FreefallConsole"
+                  Name="Freefall (console)"
+                  Description="Type a task in a window and watch Freefall plan it"
+                  Target="[INSTALLFOLDER]freefall.cmd"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuConsole" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
@@ -65,7 +76,8 @@
         <Shortcut Id="FreefallStartup"
                   Name="Freefall"
                   Description="Freefall's floating agent, listening"
-                  Target="[INSTALLFOLDER]freefall-agent.cmd"
+                  Target="[INSTALLFOLDER]brain\python\pythonw.exe"
+                  Arguments="-I -B -m freefall agent"
                   WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartupEntry" Type="integer" Value="1" KeyPath="yes" />
       </Component>
@@ -75,6 +87,7 @@
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
       <ComponentRef Id="StartMenuEntry" />
+      <ComponentRef Id="StartMenuConsole" />
       <ComponentRef Id="StartupEntry" />
     </Feature>
 
@@ -83,8 +96,35 @@
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
-                 Value="Freefall is installed in [INSTALLFOLDER]. Start it from the Start menu: Freefall."
+                 Value="Freefall is installed and its floating icon is on screen: talk to it. The console is in the Start menu."
                  After="CostFinalize"
                  Sequence="ui" />
+    <!-- The installer starts the agent itself when it finishes: the icon is
+         on screen the moment install completes, with no log-out, no reboot and
+         no click. explorer.exe opens the Start menu shortcut through the shell,
+         so the agent starts as the signed-in user rather than with the
+         installer's administrator token; a window opened from an elevated
+         process can be missing from the user's own desktop. asyncNoWait: the
+         installer does not wait for it, and the agent outlives the installer.
+         Only a fresh install: not a repair, not an uninstall. -->
+    <CustomAction Id="LaunchAgent"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="explorer.exe &quot;[ProgramMenuFolder]Freefall.lnk&quot;"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+    <!-- Uninstall stops the agent first, or the files it runs from are still
+         open: both the agent and its icon run from this folder's bundled
+         Python. Matched by the Python's own path, so no other Python is hit. -->
+    <CustomAction Id="StopAgent"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\Freefall\brain\python\*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }&quot;"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchAgent" After="InstallFinalize">NOT (REMOVE OR Installed)</Custom>
+      <Custom Action="StopAgent" Before="RemoveFiles">REMOVE~="ALL"</Custom>
+    </InstallExecuteSequence>
   </Package>
 </Wix>

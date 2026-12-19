@@ -1,16 +1,17 @@
 @echo off
-rem Freefall (the Start menu entry): start the bundled brain in its own window
-rem unless one already answers, then ask for tasks and run each one with the
-rem Windows client in its default mode, dry-run: nothing is clicked or typed.
+rem Freefall (console): start the bundled brain in its own window unless one
+rem already answers, then ask for tasks and run each one with the Windows
+rem client in its default mode, which plans the task and shows the steps.
+rem The floating icon is the way Freefall is used: this is the console entry.
 rem No program of its own: cmd.exe runs this, and the brain runs through
 rem freefall-brain.cmd (python.exe -I -B).
 setlocal EnableExtensions DisableDelayedExpansion
-title Freefall
+title Freefall (console)
 set "HERE=%~dp0"
 set "CLIENT=%HERE%bin\freefall-windows.exe"
 
-echo Windows preview: Freefall plans each task and shows what it would do.
-echo It does not click or type yet.
+echo Freefall console: type a task and Freefall plans it and shows the steps.
+echo The floating icon at the top of the screen is how Freefall is used: it listens and acts.
 echo.
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
