@@ -56,6 +56,68 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
 
 ACT_LINE_LIMIT = 12
 OUT_RATE = 24_000  # the agent's voice, PCM16 mono, to the client
+
+# The agent's voice, out loud. The Windows client has no audio output, so the
+# brain plays it itself; FREEFALL_VOICE_OUT=client hands that back to a client
+# that can, and FREEFALL_VOICE_WAV keeps what was spoken as a file (the build
+# does that, so the voice can be listened to afterwards).
+_SPEAKER: Any = None
+_SPOKEN = bytearray()
+
+
+def _voice_out() -> str:
+    import os
+
+    return os.environ.get("FREEFALL_VOICE_OUT", "brain").strip().lower()
+
+
+def _speak(pcm: bytes) -> None:
+    global _SPEAKER
+    import os
+
+    if os.environ.get("FREEFALL_VOICE_WAV"):
+        _SPOKEN.extend(pcm)
+    if _voice_out() in ("client", "off") or sys.platform != "win32":
+        return
+    if _SPEAKER is None:
+        try:
+            from ..audio import win_audio
+
+            _SPEAKER = win_audio.Speaker(OUT_RATE)
+        except Exception:  # noqa: BLE001 - no sound card is not a crash
+            _SPEAKER = False
+    if _SPEAKER:
+        _SPEAKER.feed(pcm)
+
+
+
+def _tell_orb(state: str) -> None:
+    """One word for the floating icon, so it shows what the agent is doing."""
+    try:
+        from ..orb import state_file
+
+        path = state_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(state, encoding="utf-8")
+    except Exception:  # noqa: BLE001 - the icon is decoration, never a failure
+        pass
+
+def _finish_speaking() -> None:
+    """Play out what is buffered, and write the file when one was asked for."""
+    global _SPEAKER
+    if _SPEAKER:
+        _SPEAKER.flush()
+    import os
+
+    path = os.environ.get("FREEFALL_VOICE_WAV")
+    if path and _SPOKEN:
+        try:
+            from ..audio import win_audio
+
+            with open(path, "wb") as f:
+                f.write(win_audio.pcm_to_wav(bytes(_SPOKEN), OUT_RATE))
+        except Exception:  # noqa: BLE001 - the file is a convenience, never a failure
+            pass
 # Agent voice counts as still playing this long after its estimated end:
 # the client starts playing a little after the audio arrives here.
 PLAYBACK_SLACK_S = 1.0
@@ -501,10 +563,13 @@ class LiveAgent:
                 now = s.clock.now()
                 self.playing_until = max(now, self.playing_until) + len(ev.audio) / 2 / OUT_RATE
                 await s.emit_media(3, ev.audio)
+                _tell_orb("speaking")
+                _speak(ev.audio)
         elif ev.kind == "activity":
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
+                _tell_orb("thinking")
                 self.user_text = ""
                 if self.duplex:
                     self.heard_stop = False
@@ -517,6 +582,8 @@ class LiveAgent:
             self.metrics.interrupts += 1
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
+            _finish_speaking()
+            _tell_orb("listening")
             if self.agent_text.strip():
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
