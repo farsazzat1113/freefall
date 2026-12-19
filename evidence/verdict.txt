@@ -1,1 +1,14 @@
+ffmpeg: C:\ProgramData\Chocolatey\bin\ffmpeg.exe
+speech extras ok
+progress 0.96
+progress 0.97
+progress 0.98
+progress 0.99
+progress 1.00
+ready
+speech-model exit: 0
+parakeet:v3 missing
+canary:180m-flash missing
+whisper:small ready
+whisper:turbo missing
 RESULT: nothing arrived in Downloads from the spoken command.
