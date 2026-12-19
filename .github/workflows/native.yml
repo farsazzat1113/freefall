@@ -1,0 +1,102 @@
+# The native Windows build: the floating icon as one .exe, built with CMake on
+# a clean windows-latest runner. Green here means the program compiled, ran,
+# put its window on screen at the top centre, wrote its record, and the runner
+# took a picture of it. The download is public and carries no key.
+name: native
+
+on:
+  push:
+    paths:
+      - "clients/native/**"
+      - ".github/workflows/native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  native:
+    name: native-orb
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure (CMake)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cmake -S clients/native -B build-native -A x64
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+      - name: Build (Release)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cmake --build build-native --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+          Get-ChildItem build-native/Release | Format-Table Name, Length
+      - name: Run it and prove the icon is on screen
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $exe = "build-native/Release/freefall-orb-console.exe"
+          $record = Join-Path (Get-Location) "out/native-orb.json"
+          $verdict = "out/native-verdict.txt"
+          "native build: $((Get-Item $exe).Length) bytes" | Out-File -Encoding utf8 $verdict
+          $p = Start-Process -FilePath $exe -ArgumentList @('--seconds', '14', '--state', 'listening', '--record', $record) -PassThru -RedirectStandardOutput out/native-run.log
+          Start-Sleep -Seconds 6
+          if (-not (Test-Path $record)) {
+            Get-Content out/native-run.log -ErrorAction SilentlyContinue | Tee-Object -FilePath $verdict -Append
+            throw "the native icon wrote no record, so it is not on screen"
+          }
+          $rec = Get-Content $record -Raw | ConvertFrom-Json
+          "the icon: hwnd $($rec.hwnd) at $($rec.rect -join ',') state $($rec.state)" | Tee-Object -FilePath $verdict -Append
+          $centre = [int]$rec.rect[0] + [int]($rec.size / 2)
+          "centre: $centre on a $($rec.screen_width) wide screen, top edge $([int]$rec.rect[1])" | Tee-Object -FilePath $verdict -Append
+          if ([math]::Abs($centre - [int]($rec.screen_width / 2)) -gt 4) { throw "the icon is not centred at the top" }
+          if ([int]$rec.rect[1] -lt 0 -or [int]$rec.rect[1] -gt 60) { throw "the icon is not near the top edge" }
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $vs.Width, $vs.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $bmp.Size)
+          $shot = "out/native-orb-on-screen.png"
+          $bmp.Save((Join-Path (Get-Location) $shot), [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          "screenshot: $((Get-Item $shot).Length) bytes" | Tee-Object -FilePath $verdict -Append
+          "RESULT: the native icon is on screen, centred at the top." | Tee-Object -FilePath $verdict -Append
+          Get-Content $verdict >> $env:GITHUB_STEP_SUMMARY
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+      - name: Publish the program as a public download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $exe = "build-native/Release/freefall-orb.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash" | Out-File -Encoding ascii out/SHA256-native.txt
+          "SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+          "size: $((Get-Item $exe).Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+          $tag = "native-latest"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Freefall native (C++ floating icon)" --notes "The floating icon as a native Windows program, built with CMake on a public runner. Download freefall-orb.exe and run it. No account, no Python, no key."
+          }
+          gh release upload $tag $exe out/SHA256-native.txt --repo $env:GITHUB_REPOSITORY --clobber
+          "download: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/freefall-orb.exe" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: freefall-native
+          path: |
+            build-native/Release/freefall-orb.exe
+            build-native/Release/freefall-orb-console.exe
+            out/native-orb-on-screen.png
+            out/native-verdict.txt
+            out/native-run.log
+          if-no-files-found: warn
+          retention-days: 7
