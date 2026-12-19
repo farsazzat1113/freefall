@@ -339,6 +339,31 @@ class Orb:
         self.gdi32.DeleteDC(hdc_mem)
         self.user32.ReleaseDC(None, hdc_screen)
 
+    def write_record(self, path: Path | None) -> None:
+        """Say where the icon is, in a file a build can read without guessing."""
+        if path is None:
+            return
+        import json
+
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "pid": os.getpid(),
+                        "rect": list(self._rect),
+                        "size": self.size,
+                        "margin": self.margin,
+                        "screen_width": self.user32.GetSystemMetrics(0),
+                        "state": self.state,
+                        "hwnd": int(self.hwnd or 0),
+                    }
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
     def set_state(self, state: str) -> None:
         state = state if state in COLORS else "idle"
         if state != self.state:
@@ -346,7 +371,13 @@ class Orb:
             self.paint()
 
     # -- loop -------------------------------------------------------------
-    def run(self, seconds: float | None = None, state_path: Path | None = None, follow: bool = True) -> None:
+    def run(
+        self,
+        seconds: float | None = None,
+        state_path: Path | None = None,
+        follow: bool = True,
+        record_path: Path | None = None,
+    ) -> None:
         ctypes = self.t.ctypes
         if not self.hwnd:
             self.create()
@@ -368,6 +399,7 @@ class Orb:
                 self._phase = (now - started) / 2.4
                 self.paint()
                 self.apply_topmost()
+                self.write_record(record_path)
             if now - last_place > 2.0:  # the screen may have changed size
                 last_place = now
                 self.place()
@@ -410,7 +442,13 @@ def main(argv: list[str] | None = None) -> int:
         orb.create()
         orb.set_state(args.state or _read_state(path))
         print(f"freefall orb: on screen at {orb._rect[0]},{orb._rect[1]} ({args.size}px), state {orb.state}")
-        orb.run(seconds=args.seconds, state_path=path, follow=args.state is None)
+        orb.write_record(path.with_suffix(".json"))
+        orb.run(
+            seconds=args.seconds,
+            state_path=path,
+            follow=args.state is None,
+            record_path=path.with_suffix(".json"),
+        )
     except Exception as exc:  # noqa: BLE001 - a window that will not open must say why
         import traceback
 
