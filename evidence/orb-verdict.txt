@@ -1,0 +1,7 @@
+pillow 13.0.0
+wrote out/orb-idle.png (idle, 96px)
+wrote out/orb-listening.png (listening, 96px)
+wrote out/orb-thinking.png (thinking, 96px)
+wrote out/orb-speaking.png (speaking, 96px)
+wrote out/orb-error.png (error, 96px)
+window handle: 0
