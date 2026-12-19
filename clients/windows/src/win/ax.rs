@@ -29,9 +29,15 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::core::BSTR;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
 use crate::winlist;
+
+/// Numbers the actions a session takes, so each line in the input log can be
+/// pointed at one action in the run.
+static ACTIONS: AtomicUsize = AtomicUsize::new(0);
 
 // The pure module's ids are the SDK's: checked when this compiles for Windows.
 const _: () = {
@@ -282,6 +288,28 @@ impl Accessibility for WinAx {
             }
         }
         .map_err(err("act"))?;
+        // One line per action, the way public #2069 asks for it: which action,
+        // which route it took, and what the field holds afterwards. A sentence
+        // goes in as a single ValuePattern.SetValue, so its proof is the
+        // readback, not a line per character.
+        let n = ACTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+        let readback = match &act {
+            // SAFETY: a plain read of a live element of the bound target; the
+            // password check in `plan_act` keeps secure fields out of here.
+            UiaAct::SetValue(_) => unsafe {
+                live.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .and_then(|p| p.CurrentValue())
+                    .map(|v| v.to_string())
+                    .unwrap_or_default()
+            },
+            _ => String::new(),
+        };
+        if readback.is_empty() {
+            super::input::note(format!("input #{n} route={} result=ok", act.via()));
+        } else {
+            super::input::note(format!("input #{n} route={} result=ok readback={readback:?}", act.via()));
+        }
         Ok(act.via())
     }
 }
+
