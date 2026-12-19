@@ -98,12 +98,14 @@ stage, with the verdict printed even when a stage fails).
   project's own generator, and `pyproject.toml` pins `pyreadline3` for
   Windows: `humanfriendly` requires it there and `build-msi.ps1`'s `pip check`
   refuses a brain that does not satisfy itself.
-- 2026-12-18: added `scripts/prewired/Install-Freefall.ps1`, a one-shot setup
-  for one Windows machine (install the MSI silently, write `config.toml`, set
-  the provider key as a user environment variable, install `whisper:small`,
-  check it with one real call, then delete itself), and the `windows-prewired`
-  job that runs it on a clean runner. The key is read from a file next to the
-  script or typed once; it is never inside the script.
+- 2026-12-18: added a one-shot setup script for one Windows machine and a
+  `windows-prewired` job that ran it on a clean runner.
+- 2026-12-19: removed both again. The handover is one file: the MSI on the
+  release, which installs the app and the bundled brain with no script and no
+  separate Python. A setup script that asks for commands is the route that was
+  rejected, and a job that tests it only spends runner time on something nobody
+  will run. `windows-msi` installs and checks the package, and
+  `windows-showcase` proves the installed app types, so nothing is lost.
 - 2026-12-18: the wake word is accepted in Arabic transliteration as well as
   in English, and the download imperatives are covered by tests.
 
