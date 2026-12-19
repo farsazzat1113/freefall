@@ -218,7 +218,7 @@ fn send_unicode_unit(unit: u16) -> Result<(), String> {
 /// the one FREEFALL_INPUT_LOG names, and always %LOCALAPPDATA%\freefall\input.log,
 /// so a launcher that drops the environment cannot hide what the input layer
 /// did. Public #2069 is exactly that question.
-fn note(line: String) {
+pub(crate) fn note(line: String) {
     use std::io::Write;
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(path) = std::env::var("FREEFALL_INPUT_LOG") {
