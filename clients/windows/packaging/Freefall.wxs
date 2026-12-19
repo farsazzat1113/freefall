@@ -66,6 +66,16 @@
                   WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuConsole" Type="integer" Value="1" KeyPath="yes" />
       </Component>
+      <!-- The key window: a new model key without a new build. -->
+      <Component Id="StartMenuKey" Guid="C1E8B7A4-2D93-4F60-B5A8-7E3C9D1F4A26">
+        <Shortcut Id="FreefallKey"
+                  Name="Freefall (settings)"
+                  Description="Paste the model key Freefall uses"
+                  Target="[INSTALLFOLDER]brain\python\pythonw.exe"
+                  Arguments="-I -B -m freefall key"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuKey" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
     </StandardDirectory>
 
     <!-- The always-on agent starts with Windows: the floating icon at the top
@@ -88,6 +98,7 @@
       <ComponentRef Id="PathEntry" />
       <ComponentRef Id="StartMenuEntry" />
       <ComponentRef Id="StartMenuConsole" />
+      <ComponentRef Id="StartMenuKey" />
       <ComponentRef Id="StartupEntry" />
     </Feature>
 
