@@ -1,0 +1,110 @@
+ffmpeg: C:\ProgramData\Chocolatey\bin\ffmpeg.exe
+speech extras ok
+progress 0.96
+progress 0.97
+progress 0.98
+progress 0.99
+progress 1.00
+ready
+speech-model exit: 0
+parakeet:v3 missing
+canary:180m-flash missing
+whisper:small ready
+whisper:turbo missing
+msiexec exit code: 0
+key present (value never printed)
+spoken text: Freefall, من فضلك نزّل الملف الصغير من الرابط
+[out#0/wav @ 0000026e473f9380] video:0KiB audio:182KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.041795%
+size=     182KiB time=00:00:05.83 bitrate= 256.1kbits/s speed= 646x elapsed=0:00:00.00    
+wav: 186702 bytes
+C:\hostedtoolcache\windows\Python\3.13.17\x64\Lib\site-packages\onnxruntime\capi\onnxruntime_validation.py:27: UserWarning: Unsupported Windows version (2025server). ONNX Runtime supports Windows 10 and above, only.
+  warnings.warn(
+wav: 186624 bytes at 16000 Hz
+lang ar -> "\u0647\u064a\u0641\u0631\u064a \u0641\u0627\u0629 \u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637"
+lang auto -> "\u0647\u064a\u0641\u0631\u064a \u0641\u0627\u0629 \u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637"
+lang None -> "\u0647\u064a\u0641\u0631\u064a \u0641\u0627\u0629 \u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637"
+edge exe: True False
+browsers on the image: 
+serving 775 bytes
+page written
+stage A client exit: 0
+no browser window to put in front
+client on path: C:\Program Files\Freefall\bin\freefall-windows.exe
+voice run exit: 0
+[  0.001] freefall 0.3.0 | mode=LIVE | session 20261219-114237-bf436f
+[  0.009] provider=gemini:gemini-3.1-flash-lite decider=gemini-decision:gemini-decision-2
+[  0.021] capture: mss display 1 1024x768 px @1x, <= 1280 px, 4 fps max, change-gated
+[  0.285] input tap on: Esc twice within 1 s stops everything; your input pauses the agent
+[  0.285] voice: file D:\a\freefall\freefall\out\voice.wav -> VAD -> whisper:small
+C:\hostedtoolcache\windows\Python\3.13.17\x64\Lib\site-packages\onnxruntime\capi\onnxruntime_validation.py:27: UserWarning: Unsupported Windows version (2025server). ONNX Runtime supports Windows 10 and above, only.
+  warnings.warn(
+[ 24.955] voice intent: 'من فضلك نزل الملف الصغير من الرابط'
+[ 24.955] voice final: 'من فضلك نزل الملف الصغير من الرابط'
+[ 25.004] task: من فضلك نزل الملف الصغير من الرابط
+[ 25.006] turn 1: frame #13 age 65 ms, 1024x768, 28 KB -> gemini:gemini-3.1-flash-lite
+[ 26.358] cmd 1.1  press win
+[ 26.358] cmd 1.2  wait 500
+[ 26.358] cmd 1.3  type "edge"
+[ 26.358] cmd 1.4  press return
+[ 26.416] cmd 1.5  wait 2000
+[ 27.009]   posted: key_down(cmd=0x5b) key_up(cmd=0x5b)
+[ 27.009]   gate: allow risk=0.03 (gemini-decision:gemini-decision-2, 649 ms) | obs=64 net=1313 inf=0 line=38 disp=652 app=- fb=- total=2068 ms
+[ 27.524]   gate: allow | obs=64 net=1313 inf=0 line=38 disp=1166 app=- fb=- total=2583 ms
+[ 27.585]   posted: unicode('edge')
+[ 27.585]   gate: allow risk=0.05 (gemini-decision:gemini-decision-2, 637 ms) | obs=64 net=1313 inf=0 line=38 disp=1227 app=- fb=- total=2644 ms
+[ 27.594]   posted: key_down(return=0x0d) key_up(return=0x0d)
+[ 27.594]   gate: allow risk=0.06 (gemini-decision:gemini-decision-2, 669 ms) | obs=64 net=1313 inf=0 line=38 disp=1236 app=- fb=- total=2653 ms
+[ 29.601]   gate: allow | obs=64 net=1313 inf=39 line=59 disp=3184 app=- fb=- total=4660 ms
+[ 29.604] turn 2: frame #16 age 100 ms, 1024x768, 28 KB -> gemini:gemini-3.1-flash-lite
+[ 30.226] early step_done p=0.02 (625 ms)
+[ 35.425] cmd 2.1  press return
+[ 35.431] cmd 2.2  wait 2000
+[ 35.711]   posted: key_down(return=0x0d) key_up(return=0x0d)
+[ 35.711]   gate: allow risk=0.03 (gemini-decision:gemini-decision-2, 285 ms) | obs=100 net=5767 inf=0 line=55 disp=286 app=- fb=- total=6208 ms
+[ 37.714]   gate: allow | obs=100 net=5767 inf=55 line=5 disp=2283 app=- fb=- total=8211 ms
+[ 37.717] turn 3: frame #21 age 97 ms, 1024x768, 27 KB -> gemini:gemini-3.1-flash-lite
+[ 38.370] early step_done p=0.11 (655 ms)
+[ 38.674] cmd 3.1  press ctrl+l
+[ 38.674] cmd 3.2  type "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
+[ 38.674] cmd 3.3  press return
+[ 38.676]   posted: key_down(control=0xa2) key_down(l=0x4c) key_up(l=0x4c) key_up(control=0xa2)
+[ 38.676]   gate: allow | obs=98 net=957 inf=0 line=0 disp=2 app=- fb=- total=1056 ms
+[ 38.682] cmd 3.4  wait 5000
+[ 38.682] cmd 3.5  press ctrl+s
+notepad window 1 [dummy - Notepad] holds: [the first target is Notepad, and this is the first sentencehttps://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf]
+RESULT A: the first Notepad has its sentence.
+RESULT: nothing arrived in Downloads from the spoken command.
+--- voice log tail ---
+5.3    type "msedge"                         281    612      0    114   1432     71   7546   2440
+5.4    press return                          281    612      0    114   1458     45   7546   2466
+5.5    wait 5000                             281    612    115     61   6397      -      -   7466
+5.6    type "https://www.w3.org/WAI/ER...    281    612    176     26   7457      -      -   8552
+5.7    press return                          281    612    202      6   7452      -      -   8554
+6.1    click 512 384 left                    275    566      0     60    388      -      -   1289
+6.2    type "https://www.w3.org/WAI/ER...    275    566     60     72   1425      -      -   2397
+6.3    press return                          275    566     60     72   1426      -      -   2399
+6.4    wait 5000                             275    566    132     34   6393      -      -   7399
+6.5    press ctrl+s                          275    566    132     34   6394   1122   2384   7401
+6.6    wait 2000                             275    566    132     34   8396      -      -   9402
+6.7    press return                          275    566    166      6   8390      -      -   9403
+7.1    type "dummy.pdf"                      125   1332      0     64    396     90    846   1917
+7.2    click 455 483 left                    125   1332      0     64    441     44    846   1963
+7.3    done "تم حفظ الملف بنجاح."            125   1332     65     18    424      -      -   1963
+8.1    press win                              94    826      0     51    308    225      -   1280
+8.2    wait 500                               94    826      0     51    810      -      -   1782
+8.3    type "msedge"                          94    826      0     51    902    135      -   1874
+8.4    press return                           94    826      0     51    906    131      -   1879
+8.5    wait 3000                              94    826     51     57   3850      -      -   4880
+8.6    type "https://www.w3.org/WAI/ER...     94    826    109     55   4877      -      -   5962
+8.7    press return                           94    826    164      5   4874      -      -   5964
+
+capture: 349 grabs, 53 kept by change gate, last grab 51.6 ms, encode 3.5 ms
+log: runs\20261219-114237-bf436f.jsonl
+ffmpeg exit code: 0 
+raw video: 1416989 bytes
+cutting from 10s for 82s
+[libx264 @ 0000024633a940c0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0000024633a940c0] kb/s:14.89
+video: 163980 bytes, 82.000000 s
+https://github.com/farsazzat1113/freefall/releases/tag/voice-66
+video URL: https://github.com/farsazzat1113/freefall/releases/download/voice-66/voice.mp4

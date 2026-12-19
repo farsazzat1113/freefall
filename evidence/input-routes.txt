@@ -1,0 +1,2 @@
+== one line per character: the route it took and what came back ==
+== end ==
