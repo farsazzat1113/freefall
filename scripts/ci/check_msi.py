@@ -13,7 +13,10 @@ clean Windows does not have.
 what the sources say. It fails unless the package has:
   - the launchers, the client, the brain's python.exe and LICENSE.txt, at
     their paths under the install folder;
-  - the Start menu entry "Freefall" running freefall.cmd;
+  - the Start menu entry "Freefall" and the startup entry both running the
+    floating icon (the bundled pythonw.exe with `-m freefall agent`), the
+    console entry "Freefall (console)" running freefall.cmd, and the LaunchAgent
+    custom action that starts the icon when the installer finishes;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
   - the upgrade code of every earlier release, so it upgrades in place.
@@ -200,17 +203,39 @@ def problems(tables: dict[str, Table]) -> list[str]:
     if "Shortcut" not in tables:
         out.append("no Shortcut table: no Start menu entry")
     else:
-        launcher = shipped.get("freefall.cmd")
-        targets = {"[installfolder]freefall.cmd"} | ({f"[#{launcher}]".lower()} if launcher else set())
-        entry = [
-            s
-            for s in tables["Shortcut"]
-            if s.get("Directory_") == "ProgramMenuFolder"
-            and _long(s.get("Name", "")) == "Freefall"
-            and s.get("Target", "").lower() in targets
-        ]
-        if not entry:
-            out.append("Shortcut table: no Start menu entry Freefall running freefall.cmd")
+        shortcuts = tables["Shortcut"]
+
+        def targets_for(path):
+            key = shipped.get(path.lower())
+            return {f"[installfolder]{path}".lower()} | ({f"[#{key}]".lower()} if key else set())
+
+        def entry(directory, name, path):
+            want = targets_for(path)
+            for s in shortcuts:
+                if (
+                    s.get("Directory_") == directory
+                    and _long(s.get("Name", "")) == name
+                    and s.get("Target", "").lower() in want
+                ):
+                    return s
+            return None
+
+        # The entries a user starts Freefall from run the floating icon: the
+        # bundled pythonw.exe (no console window) running the agent. The
+        # console keeps its own, clearly-named entry.
+        menu = entry("ProgramMenuFolder", "Freefall", "brain\\python\\pythonw.exe")
+        if menu is None:
+            out.append("Shortcut table: no Start menu entry Freefall running the floating icon (brain\\python\\pythonw.exe)")
+        elif "freefall agent" not in (menu.get("Arguments") or ""):
+            out.append("Shortcut table: the Start menu entry does not start the agent (-m freefall agent)")
+        if entry("StartupFolder", "Freefall", "brain\\python\\pythonw.exe") is None:
+            out.append("Shortcut table: no startup entry Freefall running the floating icon")
+        if entry("ProgramMenuFolder", "Freefall (console)", "freefall.cmd") is None:
+            out.append("Shortcut table: no console entry Freefall (console) running freefall.cmd")
+        # He installed it and saw nothing: the installer itself starts the icon
+        # when it finishes, through a custom action.
+        if not any(c.get("Action") == "LaunchAgent" for c in tables.get("CustomAction", [])):
+            out.append("CustomAction table: no LaunchAgent: the installer does not start the icon when it finishes")
 
     if not any(
         re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE) and "[INSTALLFOLDER]bin" in e.get("Value", "")
