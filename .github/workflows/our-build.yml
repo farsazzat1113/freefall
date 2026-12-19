@@ -76,9 +76,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $tag = "windows-${{ github.run_number }}"
+          # One public release, always the same tag, replaced in place: a new
+          # installer every run would leave dozens of 72 MB downloads behind.
+          # The release published on 2026-12-19 as windows-69 stays as it is.
+          $tag = "windows-latest"
           $url = "https://github.com/${{ github.repository }}/releases/download/$tag/Freefall-windows-x64.msi"
-          gh release create $tag out/Freefall-windows-x64.msi out/SHA256SUMS-windows.txt --repo $env:GITHUB_REPOSITORY --title "Freefall for Windows (our build ${{ github.run_number }})" --notes "The Freefall installer, built from this fork's own sources on GitHub's public runners. Download Freefall-windows-x64.msi and double-click it. No account is needed to download. SHA-256 is in SHA256SUMS-windows.txt." 2>&1 | Out-String | Write-Output
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Freefall for Windows (our build)" --notes "The Freefall installer, built from this fork's own sources on GitHub's public runners. Download Freefall-windows-x64.msi and double-click it. No account is needed to download. SHA-256 is in SHA256SUMS-windows.txt." 2>&1 | Out-String | Write-Output
+          }
+          gh release upload $tag out/Freefall-windows-x64.msi out/SHA256SUMS-windows.txt --repo $env:GITHUB_REPOSITORY --clobber 2>&1 | Out-String | Write-Output
           "download: $url" | Tee-Object -FilePath out/download-url.txt
           New-Item -ItemType Directory -Path evidence -Force | Out-Null
           Copy-Item out/download-url.txt evidence/download-url.txt -Force
@@ -413,21 +420,9 @@ jobs:
           path: out/
           if-no-files-found: warn
           retention-days: 7
-      - name: Publish the voice recording
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $assets = @()
-          foreach ($f in 'out/voice.mp4','out/voice.log','out/verdict.txt','out/voice.wav') { if (Test-Path $f) { $assets += $f } }
-          if ($assets.Count -eq 0) { "nothing to publish" | Tee-Object -FilePath out/verdict.txt -Append; exit 0 }
-          $tag = "voice-${{ github.run_number }}"
-          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall showcase ${{ github.run_number }}" --notes "One recording: a sentence typed into Notepad, a different sentence into a second Notepad window, then synthetic Egyptian Arabic speech through --voice-file that downloads a small file." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
-          "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/voice.mp4" | Tee-Object -FilePath out/verdict.txt -Append
-
+      # The recording, its log and the verdict stay run artefacts (the step
+      # above keeps out/ for seven days). Nothing from this job is published
+      # publicly: the only public download on this repository is the installer.
       - name: Keep the run's own log in the repository
         if: always()
         shell: pwsh
