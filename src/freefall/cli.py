@@ -1593,7 +1593,29 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    orb = sub.add_parser("orb", help="the floating icon at the top centre of the screen")
+    orb.add_argument("--state", choices=("idle", "listening", "thinking", "speaking", "error"), default=None,
+                     help="one fixed state instead of following the state file")
+    orb.add_argument("--state-file", default=None, help="where the state word is written")
+    orb.add_argument("--size", type=int, default=96, help="icon size in pixels")
+    orb.add_argument("--margin", type=int, default=18, help="gap between the icon and the top edge")
+    orb.add_argument("--avatar", default=None, help="a photo to show inside the ring")
+    orb.add_argument("--render", default=None, help="draw the icon to this PNG and exit")
+    orb.add_argument("--seconds", type=float, default=None, help="close after this long")
+    orb.set_defaults(func=cmd_orb)
     return p
+
+
+def cmd_orb(args) -> int:
+    from . import orb as orb_mod
+
+    argv = ["--size", str(args.size), "--margin", str(args.margin)]
+    for name in ("state", "state_file", "avatar", "render", "seconds"):
+        value = getattr(args, name)
+        if value is not None:
+            argv += [f"--{name.replace('_', '-')}", str(value)]
+    return orb_mod.main(argv)
 
 
 def _running_apps() -> list[tuple[str, str]]:
