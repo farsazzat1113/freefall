@@ -13,6 +13,14 @@ set "CLIENT=%HERE%bin\freefall-windows.exe"
 echo Freefall console: type a task and Freefall plans it and shows the steps.
 echo The floating icon at the top of the screen is how Freefall is used: it listens and acts.
 echo.
+rem One small call to the planner before anything else, printed right here: if
+rem the model cannot be reached (no key, a VPN or proxy blocking it, an outage)
+rem this says so in about twenty seconds instead of leaving the window silent.
+if exist "%HERE%brain\python\python.exe" (
+  echo Checking the planner...
+  "%HERE%brain\python\python.exe" -I -B -m freefall check-model --timeout 20
+  echo.
+)
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
 rem input hooks and captures nothing from the screen; without --text it only
