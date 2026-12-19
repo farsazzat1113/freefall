@@ -33,6 +33,11 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
   # A full Python of the same major.minor that runs pip (CI: actions/setup-python).
   [string] $HostPython = "python",
+  # The model key this build carries, if any. Empty for the public build: the
+  # public installer has no key and asks for one. A private build passes it in
+  # (CI: an Actions secret) and it lands in gemini-key.txt in the install
+  # folder, which the app reads at start; it is never in the repository.
+  [string] $ModelKey = "",
   [string] $Version = "0.3.0",
   [string] $WixVersion = "5.0.2"
 )
@@ -245,6 +250,12 @@ foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "freefall-agent.cm
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
 }
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
+if ($ModelKey) {
+  # This build carries the key: the app reads it from here at start when no
+  # GEMINI_API_KEY is in the environment. Written without a trailing newline.
+  [IO.File]::WriteAllText((Join-Path $Stage "gemini-key.txt"), $ModelKey.Trim(), [Text.Encoding]::ASCII)
+  Write-Host "this build carries a model key (gemini-key.txt, $($ModelKey.Trim().Length) characters)"
+}
 # The installer's license page needs RTF: the LICENSE text, escaped, one
 # paragraph per line.
 $LicenseText = [IO.File]::ReadAllText((Join-Path $Root "LICENSE"))
