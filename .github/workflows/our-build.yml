@@ -158,6 +158,127 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # The floating icon, on a real desktop. Renders each state, puts the window on
+  # screen at the top centre, checks that it is topmost, layered and centred, and
+  # keeps a screenshot of the desktop so the icon can be looked at.
+  windows-orb:
+    name: windows-orb
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the brain (the icon draws with Pillow, which it already ships)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          python -m pip install --disable-pip-version-check -e . 2>&1 | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          python -c "import PIL; print('pillow', PIL.__version__)" | Tee-Object -FilePath out/orb-verdict.txt
+      - name: Draw every state
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($st in 'idle','listening','thinking','speaking','error') {
+            freefall orb --render "out/orb-$st.png" --state $st --size 96 | Tee-Object -FilePath out/orb-verdict.txt -Append
+            if ($LASTEXITCODE -ne 0) { throw "rendering $st failed" }
+          }
+      - name: Put it on screen and check where it is
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $stateFile = (Join-Path (Get-Location) "out/orb.state")
+          'idle' | Set-Content -LiteralPath $stateFile -Encoding ascii
+          $p = Start-Process -FilePath (Get-Command freefall).Source `
+            -ArgumentList @('orb', '--state-file', $stateFile, '--seconds', '40', '--size', '96', '--margin', '18') `
+            -PassThru -WindowStyle Hidden
+          $p.Id | Out-File -Encoding ascii out/orb.pid
+          Start-Sleep -Seconds 6
+          'listening' | Set-Content -LiteralPath $stateFile -Encoding ascii
+          Start-Sleep -Seconds 4
+
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class OrbWin {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int idx);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+            public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+          }
+          "@
+          $h = [OrbWin]::FindWindow("FreefallOrb", $null)
+          "window handle: $h" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          if ($h -eq [IntPtr]::Zero) { throw "no FreefallOrb window on screen" }
+          $r = New-Object OrbWin+RECT
+          [OrbWin]::GetWindowRect($h, [ref]$r) | Out-Null
+          $screenW = [OrbWin]::GetSystemMetrics(0)
+          $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top
+          $centre = $r.Left + [int]($w / 2)
+          "rect: left $($r.Left) top $($r.Top) size ${w}x${hgt}; screen width $screenW; centre $centre" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          $ex = [OrbWin]::GetWindowLong($h, -20)
+          $topmost = [bool]($ex -band 0x8); $layered = [bool]($ex -band 0x80000); $tool = [bool]($ex -band 0x80)
+          "styles: topmost $topmost, layered $layered, tool window $tool" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          $offCentre = [math]::Abs($centre - [int]($screenW / 2))
+          "off centre by $offCentre px, top edge at $($r.Top) px" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          if (-not $topmost) { throw "the icon is not topmost" }
+          if (-not $layered) { throw "the icon is not a layered window" }
+          if ($offCentre -gt 4) { throw "the icon is not centred at the top (off by $offCentre px)" }
+          if ($r.Top -lt 0 -or $r.Top -gt 60) { throw "the icon is not near the top edge (top $($r.Top))" }
+          "RESULT: the icon is on screen, centred at the top, topmost and layered." | Tee-Object -FilePath out/orb-verdict.txt -Append
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $vs.Width, $vs.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $bmp.Size)
+          $shot = (Join-Path (Get-Location) "out/orb-on-screen.png")
+          $bmp.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          "screenshot: $((Get-Item $shot).Length) bytes" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          if (Test-Path out/orb.pid) { Stop-Process -Id (Get-Content out/orb.pid) -Force -ErrorAction SilentlyContinue }
+      - name: Keep the evidence
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          Copy-Item out/orb-on-screen.png evidence/orb-on-screen.png -Force -ErrorAction SilentlyContinue
+          Copy-Item out/orb-verdict.txt evidence/orb-verdict.txt -Force -ErrorAction SilentlyContinue
+          foreach ($st in 'idle','listening','thinking','speaking','error') {
+            Copy-Item "out/orb-$st.png" "evidence/orb-$st.png" -Force -ErrorAction SilentlyContinue
+          }
+          Get-Content evidence/orb-verdict.txt -ErrorAction SilentlyContinue >> $env:GITHUB_STEP_SUMMARY
+          $env:GH_TOKEN = "${{ github.token }}"
+          git config user.name "our-build"
+          git config user.email "our-build@users.noreply.github.com"
+          git add -A evidence
+          $pending = git status --porcelain
+          if ([string]::IsNullOrWhiteSpace($pending)) { Write-Output "nothing new to commit"; exit 0 }
+          git commit -m "Keep the floating icon's screenshot"
+          git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
+          for ($i = 1; $i -le 3; $i++) {
+            git fetch origin main 2>&1 | Out-Host
+            git rebase origin/main 2>&1 | Out-Host
+            git push origin HEAD:main 2>&1 | Out-Host
+            if ($LASTEXITCODE -eq 0) { Write-Output "pushed"; break }
+            Start-Sleep -Seconds (5 * $i)
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: freefall-orb
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
+
   linux-appimage:
     name: linux-appimage
     runs-on: ubuntu-latest
