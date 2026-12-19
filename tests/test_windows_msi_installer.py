@@ -44,18 +44,48 @@ def test_the_package_keeps_its_identity():
     assert pkg.find(f"{W}MajorUpgrade") is not None
 
 
-def test_a_start_menu_entry_runs_the_launcher():
+def test_a_start_menu_entry_runs_the_agent():
+    """The entry a user starts Freefall from is the floating icon: the bundled
+    pythonw.exe (no console window) running the agent. The console is its own,
+    clearly-named entry."""
     pkg = wxs().find(f"{W}Package")
     menu = [d for d in pkg.findall(f"{W}StandardDirectory") if d.get("Id") == "ProgramMenuFolder"]
     assert len(menu) == 1
-    (comp,) = menu[0].findall(f"{W}Component")
-    (link,) = comp.findall(f"{W}Shortcut")
-    assert link.get("Name") == "Freefall" and link.get("Target") == "[INSTALLFOLDER]freefall.cmd"
+    comps = {c.get("Id"): c for c in menu[0].findall(f"{W}Component")}
+    assert set(comps) == {"StartMenuEntry", "StartMenuConsole"}
+    (link,) = comps["StartMenuEntry"].findall(f"{W}Shortcut")
+    assert link.get("Name") == "Freefall"
+    assert link.get("Target") == "[INSTALLFOLDER]brain\\python\\pythonw.exe"
+    assert link.get("Arguments") == "-I -B -m freefall agent"
     assert link.get("WorkingDirectory") == "INSTALLFOLDER"
-    key = comp.find(f"{W}RegistryValue")
-    assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
+    (console,) = comps["StartMenuConsole"].findall(f"{W}Shortcut")
+    assert console.get("Name") == "Freefall (console)"
+    assert console.get("Target") == "[INSTALLFOLDER]freefall.cmd"
+    for comp in comps.values():
+        key = comp.find(f"{W}RegistryValue")
+        assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
     feature = pkg.find(f"{W}Feature")
-    assert comp.get("Id") in {r.get("Id") for r in feature.findall(f"{W}ComponentRef")}
+    refs = {r.get("Id") for r in feature.findall(f"{W}ComponentRef")}
+    assert {"StartMenuEntry", "StartMenuConsole"} <= refs
+
+
+def test_the_installer_starts_the_agent_when_it_finishes():
+    """He installed the MSI and saw nothing: the icon has to be there the
+    moment install completes, without a log-out and without a click."""
+    pkg = wxs().find(f"{W}Package")
+    cas = {c.get("Id"): c for c in pkg.findall(f"{W}CustomAction")}
+    launch = cas["LaunchAgent"]
+    # explorer.exe opens the shortcut through the shell: the agent then starts
+    # as the signed-in user, not with the installer's administrator token.
+    assert "explorer.exe" in launch.get("ExeCommand") and "Freefall.lnk" in launch.get("ExeCommand")
+    assert launch.get("Impersonate") == "yes" and launch.get("Return") == "asyncNoWait"
+    stop = cas["StopAgent"]
+    assert "Freefall\\brain\\python" in stop.get("ExeCommand")
+    seq = pkg.find(f"{W}InstallExecuteSequence")
+    actions = {c.get("Action"): c for c in seq.findall(f"{W}Custom")}
+    assert actions["LaunchAgent"].get("After") == "InstallFinalize"
+    assert actions["LaunchAgent"].text == "NOT (REMOVE OR Installed)"
+    assert actions["StopAgent"].get("Before") == "RemoveFiles"
 
 
 def test_the_installer_has_pages_and_says_where_freefall_went():
@@ -158,7 +188,7 @@ def test_no_new_program_ships_for_the_start_menu():
     # The only program the build copies in is the client; cmd.exe runs the launchers.
     copied = re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT)
     assert copied == ["clients\\target\\release\\freefall-windows.exe"]
-    assert 'foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\\freefall-brain.cmd"))' in SCRIPT
+    assert 'foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "freefall-agent.cmd", "bin\\freefall-brain.cmd"))' in SCRIPT
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
 
 
@@ -214,8 +244,9 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
     # Says plainly, before anything, that the Windows preview does not act yet.
-    notice = START.index("It does not click or type yet.")
-    assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
+    notice = START.index("The floating icon at the top of the screen is how Freefall is used")
+    assert notice < START.index('"%CLIENT%"') and "type a task and Freefall plans it" in START
+    assert "does not click or type" not in START, "the console no longer claims Freefall cannot act"
     assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
