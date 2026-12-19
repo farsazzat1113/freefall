@@ -1,0 +1,42 @@
+name: cleanup-tags
+
+# Deletes git tags whose name starts with the given prefix, except any tag that
+# starts with "windows-" (the installer release). Run by hand, once.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prefix:
+        description: "tag prefix to delete, for example voice-"
+        required: true
+        default: "voice-"
+
+permissions:
+  contents: write
+
+jobs:
+  delete:
+    name: delete the matching tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete the matching tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prefix="${{ inputs.prefix }}"
+          echo "prefix: $prefix"
+          gh api "repos/${{ github.repository }}/git/matching-refs/tags/$prefix" --jq '.[].ref' > refs.txt
+          echo "--- matching refs ---"
+          cat refs.txt
+          while read -r ref; do
+            if [ -z "$ref" ]; then continue; fi
+            case "$ref" in
+              refs/tags/windows-*) echo "keep $ref"; continue ;;
+            esac
+            gh api -X DELETE "repos/${{ github.repository }}/git/$ref"
+            echo "deleted $ref"
+          done < refs.txt
+          echo "--- remaining tags ---"
+          gh api "repos/${{ github.repository }}/git/matching-refs/tags/" --jq '.[].ref'
