@@ -1,1 +1,1 @@
-download: https://github.com/farsazzat1113/freefall/releases/download/windows-69/Freefall-windows-x64.msi
+download: https://github.com/farsazzat1113/freefall/releases/download/windows-latest/Freefall-windows-x64.msi
