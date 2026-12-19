@@ -316,7 +316,9 @@ class Orb:
         ctypes.memmove(bmi, (ctypes.c_uint32 * 3)(40, self.size, -self.size), 12)
         ctypes.memmove(ctypes.byref(bmi, 12), (ctypes.c_uint16 * 2)(1, 32), 4)
         bits = ctypes.c_void_p()
-        bitmap = self.gdi32.CreateDIBSection(hdc_screen, bmi, 0, ctypes.byref(bits), None, 0)
+        bitmap = self.gdi32.CreateDIBSection(
+            hdc_screen, ctypes.cast(bmi, ctypes.c_void_p), 0, ctypes.byref(bits), None, 0
+        )
         if not bitmap or not bits:
             self.gdi32.DeleteDC(hdc_mem)
             self.user32.ReleaseDC(None, hdc_screen)
@@ -409,8 +411,11 @@ def main(argv: list[str] | None = None) -> int:
         orb.set_state(args.state or _read_state(path))
         print(f"freefall orb: on screen at {orb._rect[0]},{orb._rect[1]} ({args.size}px), state {orb.state}")
         orb.run(seconds=args.seconds, state_path=path, follow=args.state is None)
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - a window that will not open must say why
+        import traceback
+
         print(f"freefall orb: no window ({exc})")
+        traceback.print_exc()
         return 1
     return 0
 
