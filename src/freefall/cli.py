@@ -1651,8 +1651,6 @@ def _key_from_install_folder() -> None:
     installer wrote (LOCALAPPDATA, where a key pasted into the settings window
     also goes) and the install folder itself. Never a hardcoded key, and never
     a key in the source tree."""
-    if os.environ.get("GEMINI_API_KEY"):
-        return
     candidates = []
     try:
         local = os.environ.get("LOCALAPPDATA")
@@ -1670,7 +1668,9 @@ def _key_from_install_folder() -> None:
             text = path.read_text(encoding="utf-8").strip()
         except OSError:
             continue
-        if text:
+        if text and text != os.environ.get("GEMINI_API_KEY"):
+            # A key saved from the settings window is picked up without a
+            # restart: the agent calls this before every voice session.
             os.environ["GEMINI_API_KEY"] = text
             return
 
@@ -1760,6 +1760,7 @@ def cmd_agent(args) -> int:
             if orb_proc is not None and orb_proc.poll() is not None:
                 log(f"the icon stopped (exit {orb_proc.returncode}); starting it again")
                 start_orb()
+            _key_from_install_folder()  # a key pasted in the settings window
             tell("listening")
             log("voice session starting")
             log_path = state_file().with_name("agent.log")
