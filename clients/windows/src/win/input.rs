@@ -154,10 +154,10 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     match send_unicode_unit(unit) {
                         Ok(()) => {
                             sent_keys += 1;
-                            eprintln!("input #{i} char {ch:?} route=sendinput result=ok");
+                            note(format!("input #{i} char {ch:?} route=sendinput result=ok"));
                         }
                         Err(e) => {
-                            eprintln!("input #{i} char {ch:?} route=sendinput result={e}");
+                            note(format!("input #{i} char {ch:?} route=sendinput result={e}"));
                             return Err(e);
                         }
                     }
@@ -169,10 +169,10 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     match post(h, background::WM_CHAR, unit as usize, 1) {
                         Ok(()) => {
                             posted_chars += 1;
-                            eprintln!("input #{i} char {ch:?} route=post-wmchar result=ok");
+                            note(format!("input #{i} char {ch:?} route=post-wmchar result=ok"));
                         }
                         Err(e) => {
-                            eprintln!("input #{i} char {ch:?} route=post-wmchar result={e}");
+                            note(format!("input #{i} char {ch:?} route=post-wmchar result={e}"));
                             return Err(e);
                         }
                     }
@@ -181,7 +181,7 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
             Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
         }
     }
-    eprintln!("input summary: {sent_keys} character(s) by sendinput, {posted_chars} posted as WM_CHAR");
+    note(format!("input summary: {sent_keys} character(s) by sendinput, {posted_chars} posted as WM_CHAR"));
     Ok("pid-events")
 }
 
@@ -210,6 +210,20 @@ fn send_unicode_unit(unit: u16) -> Result<(), String> {
         return Err("input: the unicode keystroke was refused".into());
     }
     Ok(())
+}
+
+/// One line about what the input layer did. The Windows client is a windowed
+/// program, so stderr goes nowhere; when FREEFALL_INPUT_LOG names a file the
+/// notes go there instead, which is how a run can be read afterwards.
+fn note(line: String) {
+    if let Ok(path) = std::env::var("FREEFALL_INPUT_LOG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{line}");
+            return;
+        }
+    }
+    eprintln!("{line}");
 }
 
 fn input(r: &Record) -> Option<INPUT> {
