@@ -84,8 +84,9 @@ def test_the_installer_starts_the_agent_when_it_finishes():
     seq = pkg.find(f"{W}InstallExecuteSequence")
     actions = {c.get("Action"): c for c in seq.findall(f"{W}Custom")}
     assert actions["LaunchAgent"].get("After") == "InstallFinalize"
-    assert actions["LaunchAgent"].text == "NOT (REMOVE OR Installed)"
+    assert actions["LaunchAgent"].get("Condition") == "NOT (REMOVE OR Installed)"
     assert actions["StopAgent"].get("Before") == "RemoveFiles"
+    assert actions["StopAgent"].get("Condition") == 'REMOVE~="ALL"' 
 
 
 def test_the_installer_has_pages_and_says_where_freefall_went():
