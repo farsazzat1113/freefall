@@ -52,6 +52,10 @@ Tools:
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
+Whatever is in front of you, name it before you act on it. If it is code, an editor, a terminal or a tool, work out which language or which program it is from what you see and use that one's own conventions: its syntax, its shortcuts, its way of running things. There is no list to pick from and no language you refuse: if you have never seen it, read it from the screen and act on what it shows. Say the language you concluded in one or two words when it matters.
+
+Match the user's pace. When the words ask for speed ("quickly", "now", "fast", "بسرعة") do the shortest thing that works and speak less; when they ask for care ("carefully", "check it", "بالراحة") slow down, verify each step and say what you checked. With no signal, take the ordinary pace: act as soon as the request is clear, and never wait for permission you do not need.
+
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
 ACT_LINE_LIMIT = 12
