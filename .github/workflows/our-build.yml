@@ -142,15 +142,25 @@ jobs:
             gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Freefall for Windows (our build)" --notes "The Freefall installer, built from this fork's own sources on GitHub's public runners. Download Freefall-windows-x64.msi and double-click it. No account is needed to download. SHA-256 is in SHA256SUMS-windows.txt." 2>&1 | Out-String | Write-Output
           }
           gh release upload $tag out/Freefall-windows-x64.msi out/SHA256SUMS-windows.txt --repo $env:GITHUB_REPOSITORY --clobber 2>&1 | Out-String | Write-Output
+          if ($LASTEXITCODE -ne 0) { throw "the installer did not upload to the release (gh exit $LASTEXITCODE)" }
           "download: $url" | Tee-Object -FilePath out/download-url.txt
+          # The link is the deliverable; the record of it in the repository is
+          # bookkeeping, so a push that loses a race must not fail the run.
           New-Item -ItemType Directory -Path evidence -Force | Out-Null
           Copy-Item out/download-url.txt evidence/download-url.txt -Force
           git config user.name "our-build"
           git config user.email "our-build@users.noreply.github.com"
           git add evidence/download-url.txt
-          git commit -m "Record the installer download link"
+          git commit -m "Record the installer download link" 2>&1 | Out-Host
           git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
-          git push origin HEAD:main
+          for ($i = 1; $i -le 3; $i++) {
+            git fetch origin main 2>&1 | Out-Host
+            git rebase origin/main 2>&1 | Out-Host
+            git push origin HEAD:main 2>&1 | Out-Host
+            if ($LASTEXITCODE -eq 0) { Write-Output "download link recorded"; break }
+            Start-Sleep -Seconds (5 * $i)
+          }
+          exit 0
 
   # The patch's own end-to-end test. It builds two real Win32 windows on the
   # runner, one holding an Edit and one a RichEdit child, and types into them
