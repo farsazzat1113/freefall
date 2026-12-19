@@ -1,3 +1,6 @@
 == one line per character: the route it took and what came back ==
-== evidence/taskA.log.txt ==
+== evidence/input.log.txt ==
+input #1 route=ax-value result=ok readback="the first target is Notepad, and this is the first sentence"
+== evidence/inputB.log.txt ==
+input #1 route=ax-value result=ok readback="the second target is the second Notepad, and this is the second sentence"
 == end ==

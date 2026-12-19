@@ -1,0 +1,1 @@
+input #1 route=ax-value result=ok readback="the second target is the second Notepad, and this is the second sentence"
