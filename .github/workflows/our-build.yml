@@ -319,6 +319,23 @@ jobs:
           & $exe --text "type this sentence: the first target is Notepad, and this is the first sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskA.log
           "stage A client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           Start-Sleep -Seconds 2
+      - name: Stage B - a second sentence into a second Notepad
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinB{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+          $np2 = Start-Process notepad -PassThru
+          Start-Sleep -Seconds 3
+          $np2.Refresh()
+          [WinB]::ShowWindow($np2.MainWindowHandle, 3) | Out-Null
+          [WinB]::SetForegroundWindow($np2.MainWindowHandle) | Out-Null
+          Start-Sleep -Seconds 2
+          (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $env:FREEFALL_INPUT_LOG = (Join-Path (Get-Location) "out/inputB.log")
+          $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
+          & $exe --text "type this sentence: the second target is the second Notepad, and this is the second sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskB.log
+          "stage B client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          Start-Sleep -Seconds 2
+
       - name: Put the download page in front
         shell: pwsh
         run: |
@@ -431,7 +448,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           New-Item -ItemType Directory -Path evidence -Force | Out-Null
-          foreach ($f in 'out/taskA.log','out/taskB.log','out/input.log','out/verdict.txt','out/stages.txt','out/voice.log') {
+          foreach ($f in 'out/taskA.log','out/taskB.log','out/input.log','out/inputB.log','out/verdict.txt','out/stages.txt','out/voice.log') {
             if (Test-Path $f) { Copy-Item $f ("evidence/" + (Split-Path $f -Leaf)) -Force }
           }
           $routeSource = $null
