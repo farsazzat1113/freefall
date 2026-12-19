@@ -202,6 +202,9 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $stateFile = (Join-Path (Get-Location) "out/orb.state")
           'idle' | Set-Content -LiteralPath $stateFile -Encoding ascii
+          # A redirected stdout is block-buffered in Python, so say it unbuffered
+          # or the icon's own line never reaches the log before it is stopped.
+          $env:PYTHONUNBUFFERED = "1"
           $p = Start-Process -FilePath (Get-Command freefall).Source `
             -ArgumentList @('orb', '--state-file', $stateFile, '--seconds', '40', '--size', '96', '--margin', '18') `
             -PassThru -WindowStyle Hidden `
@@ -224,8 +227,21 @@ jobs:
           "@
           Get-Content out/orb-run.log -ErrorAction SilentlyContinue | Tee-Object -FilePath out/orb-verdict.txt -Append
           Get-Content out/orb-run.err -ErrorAction SilentlyContinue | Tee-Object -FilePath out/orb-verdict.txt -Append
+          if (Test-Path out/orb.json) { "the icon says: $(Get-Content out/orb.json -Raw)" | Tee-Object -FilePath out/orb-verdict.txt -Append }
+          else { "the icon wrote no record" | Tee-Object -FilePath out/orb-verdict.txt -Append }
           $h = [OrbWin]::FindWindow("FreefallOrb", $null)
           "window handle: $h" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          if ($h -eq [IntPtr]::Zero) {
+            # Say what is actually on the screen, so a failure here is readable.
+            Add-Type -AssemblyName UIAutomationClient
+            Add-Type -AssemblyName UIAutomationTypes
+            $names = @()
+            foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+              if ($w.Current.Name) { $names += $w.Current.Name }
+            }
+            "windows on screen: $($names -join ' | ')" | Tee-Object -FilePath out/orb-verdict.txt -Append
+            Get-Process python, freefall -ErrorAction SilentlyContinue | ForEach-Object { "process: $($_.ProcessName) $($_.Id)" } | Tee-Object -FilePath out/orb-verdict.txt -Append
+          }
           if ($h -eq [IntPtr]::Zero) { throw "no FreefallOrb window on screen" }
           $r = New-Object OrbWin+RECT
           [OrbWin]::GetWindowRect($h, [ref]$r) | Out-Null
