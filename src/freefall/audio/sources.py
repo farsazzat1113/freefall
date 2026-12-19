@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import sys
 import os
 import wave
 from pathlib import Path
@@ -96,11 +97,17 @@ async def wav_chunks(
 
 
 async def mic_chunks(rate: int = 16000, chunk_ms: int = CHUNK_MS) -> AsyncIterator[tuple[bytes, int]]:
-    """Live microphone via sounddevice (pip install 'freefall[voice]')."""
+    """Live microphone: sounddevice when it is installed, waveIn on Windows when
+    it is not (the MSI's brain does not ship sounddevice, and the microphone has
+    to work on the machine he actually has)."""
     try:
         import sounddevice as sd
-    except ImportError as exc:  # pragma: no cover - optional
-        raise RuntimeError("live mic needs the voice extra: pip install 'freefall[voice]'") from exc
+    except ImportError:
+        if sys.platform == "win32":
+            async for chunk in _win_mic_chunks(rate, chunk_ms):
+                yield chunk
+            return
+        raise RuntimeError("live mic needs the voice extra: pip install 'freefall[voice]'") from None
     loop = asyncio.get_running_loop()
     q: asyncio.Queue[bytes] = asyncio.Queue()
 
@@ -111,3 +118,21 @@ async def mic_chunks(rate: int = 16000, chunk_ms: int = CHUNK_MS) -> AsyncIterat
     with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", blocksize=blocksize, callback=cb):
         while True:
             yield await q.get(), rate
+
+
+async def _win_mic_chunks(rate: int, chunk_ms: int) -> AsyncIterator[tuple[bytes, int]]:
+    """The same chunks from waveIn, so a machine without sounddevice still listens."""
+    from . import win_audio
+
+    if not win_audio.available():
+        raise RuntimeError("no microphone on this platform")
+    mic = win_audio.Microphone(rate=rate, chunk_ms=chunk_ms)
+    step = max(2, int(rate * chunk_ms / 1000) * 2)
+    try:
+        while True:
+            pcm = await asyncio.to_thread(mic.read, step)
+            if not pcm:
+                raise RuntimeError("the microphone stopped sending audio")
+            yield pcm, rate
+    finally:
+        mic.close()
