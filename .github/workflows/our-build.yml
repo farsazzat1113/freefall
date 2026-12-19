@@ -101,11 +101,24 @@ jobs:
             if (-not $startup) { throw "the installer put nothing at startup, so the agent would not start by itself" }
             $sh = New-Object -ComObject WScript.Shell
             $lnk = $sh.CreateShortcut($startup)
-            "the startup shortcut is $startup and runs: $($lnk.TargetPath)"
-            if ($lnk.TargetPath -notlike "*freefall-agent.cmd") { throw "the startup shortcut does not run the agent: $($lnk.TargetPath)" }
-            $launcher = Join-Path $env:ProgramFiles "Freefall\freefall-agent.cmd"
-            if (-not (Test-Path $launcher)) { throw "the agent launcher is not in the install folder" }
-            "RESULT: the installer starts the agent at login and puts Freefall in the Start menu."
+            "the startup shortcut is $startup and runs: $($lnk.TargetPath) $($lnk.Arguments)"
+            # The floating icon is the bundled pythonw.exe running the agent: no
+            # console window, and no cmd.exe in between.
+            $pythonw = Join-Path $env:ProgramFiles "Freefall\brain\python\pythonw.exe"
+            if ($lnk.TargetPath -ne $pythonw) { throw "the startup shortcut does not run the floating icon: $($lnk.TargetPath)" }
+            if ($lnk.Arguments -notmatch 'freefall\s+agent') { throw "the startup shortcut does not start the agent: '$($lnk.Arguments)'" }
+            $consolePath = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Freefall (console).lnk"
+            foreach ($pair in @(@($start, "Start menu entry"), @($consolePath, "console entry"))) {
+              if (-not (Test-Path -LiteralPath $pair[0])) { throw "no $($pair[1]) at $($pair[0])" }
+              $l = $sh.CreateShortcut($pair[0])
+              "$($pair[1]): $($l.TargetPath) $($l.Arguments)"
+            }
+            $menu = $sh.CreateShortcut($start)
+            if ($menu.TargetPath -ne $pythonw) { throw "the Start menu entry does not run the floating icon: $($menu.TargetPath)" }
+            if ($menu.Arguments -notmatch 'freefall\s+agent') { throw "the Start menu entry does not start the agent: '$($menu.Arguments)'" }
+            $console = $sh.CreateShortcut($consolePath)
+            if ($console.TargetPath -notlike "*freefall.cmd") { throw "the console entry does not run the console: $($console.TargetPath)" }
+            "RESULT: the installer starts the agent at login and puts the floating icon in the Start menu."
           } finally {
             Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait | Out-Null
           }
@@ -119,6 +132,43 @@ jobs:
             Out-File -Encoding ascii out/SHA256SUMS-windows.txt
           Get-Content out/SHA256SUMS-windows.txt
           "SHA-256: $((Get-Content out/SHA256SUMS-windows.txt))" >> $env:GITHUB_STEP_SUMMARY
+      - name: The icon the installer put on screen
+        if: always()
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          # The install check waits for the icon the installer starts by itself
+          # and takes the screenshot a user would see. This step puts that
+          # screenshot and its verdict where the user can open them without an
+          # account, and repeats the verdict in the run summary.
+          if (Test-Path out/msi-orb-verdict.txt) {
+            Get-Content out/msi-orb-verdict.txt | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } else {
+            "the install check wrote no verdict" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          Copy-Item out/msi-orb-verdict.txt evidence/msi-orb-verdict.txt -Force -ErrorAction SilentlyContinue
+          Copy-Item out/orb-after-install.png evidence/orb-after-install.png -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path evidence/orb-after-install.png)) {
+            Write-Output "no screenshot: the install check did not get that far"
+            exit 0
+          }
+          $env:GH_TOKEN = "${{ github.token }}"
+          git config user.name "our-build"
+          git config user.email "our-build@users.noreply.github.com"
+          git add evidence/orb-after-install.png evidence/msi-orb-verdict.txt
+          $pending = git status --porcelain
+          if ([string]::IsNullOrWhiteSpace($pending)) { Write-Output "nothing new to commit"; exit 0 }
+          git commit -m "Keep the icon the installer put on screen"
+          git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
+          for ($i = 1; $i -le 3; $i++) {
+            git fetch origin main 2>&1 | Out-Host
+            git rebase origin/main 2>&1 | Out-Host
+            git push origin HEAD:main 2>&1 | Out-Host
+            if ($LASTEXITCODE -eq 0) { Write-Output "pushed"; break }
+            Start-Sleep -Seconds (5 * $i)
+          }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: freefall-windows-msi
