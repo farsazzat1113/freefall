@@ -1605,6 +1605,11 @@ def build_parser() -> argparse.ArgumentParser:
     orb.add_argument("--seconds", type=float, default=None, help="close after this long")
     orb.set_defaults(func=cmd_orb)
 
+    key = sub.add_parser("key", help="the model key: a small window to paste one, so a new key needs no new build")
+    key.add_argument("--show", action="store_true", help="say where the key file is and whether a key is set")
+    key.add_argument("--clear", action="store_true", help="delete the key file")
+    key.set_defaults(func=cmd_key)
+
     audio = sub.add_parser("audio", help="what Windows says is plugged in: microphones and speakers")
     audio.add_argument("--tone", action="store_true", help="play a one-second test tone")
     audio.add_argument("--save", metavar="PATH", help="write the test tone to a WAV instead of playing it")
@@ -1785,6 +1790,18 @@ def cmd_agent(args) -> int:
     finally:
         if orb_proc is not None:
             orb_proc.terminate()
+
+
+def cmd_key(args) -> int:
+    """The settings window for the model key (or where it lives)."""
+    from . import settings_win
+
+    argv: list[str] = []
+    if getattr(args, "show", False):
+        argv.append("--show")
+    if getattr(args, "clear", False):
+        argv.append("--clear")
+    return settings_win.main(argv)
 
 
 def cmd_audio(args) -> int:
