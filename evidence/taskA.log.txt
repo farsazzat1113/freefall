@@ -1,0 +1,11 @@
+Starting the bundled brain on 127.0.0.1:8765. It stops when this run ends.
+brain: note: this brain sends data only to hosted services you named, so the safety check uses the offline 'local' checker instead of openai:gpt-6-luna (set decider to choose a hosted one)
+brain: note: this brain sends data only to hosted services you named, so push to talk does not send your voice to openai:gpt-4o-mini-transcribe: pick a speech model on this computer (--stt parakeet:v3), or set stt to choose a hosted one
+brain: note: model gemini:gemini-3.1-flash-lite uses GEMINI_API_KEY, from this environment
+session s_328f175f0ffb45cf833d2b24204d6840 with freefall/0.2
+brain verified: it is the brain this launch started
+hosted services the brain sends screen, text or audio to: Google (planner)
+consent: accepted with --yes for Google
+Freefall is sharing only the windows of notepad (Private mode) with the brain at ws://127.0.0.1:8765/v1/session until this run ends. Windows draws a yellow border around what is shared. Press Esc twice to stop everything. Esc twice may not reach Freefall while a window running as administrator has focus; click another window first, or close this terminal to stop.
+c_000000000001 ok=true 
+c_000000000002 ok=true 
