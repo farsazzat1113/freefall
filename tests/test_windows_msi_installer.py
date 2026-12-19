@@ -86,7 +86,7 @@ def test_the_installer_starts_the_agent_when_it_finishes():
     assert actions["LaunchAgent"].get("After") == "InstallFinalize"
     assert actions["LaunchAgent"].get("Condition") == "NOT (REMOVE OR Installed)"
     assert actions["StopAgent"].get("Before") == "RemoveFiles"
-    assert actions["StopAgent"].get("Condition") == 'REMOVE~="ALL"' 
+    assert actions["StopAgent"].get("Condition") == 'REMOVE="ALL"' 
 
 
 def test_the_installer_has_pages_and_says_where_freefall_went():
