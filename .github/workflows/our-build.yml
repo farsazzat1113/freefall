@@ -14,6 +14,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# One run per branch: a newer push cancels the older run, so two runs never
+# race to push their evidence back to main.
+concurrency:
+  group: our-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -114,14 +120,17 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Reassemble and apply the input patch under test
+      - name: Confirm the typing fix is in this tree
         shell: bash
         run: |
-          # The patch is kept as .part files: a single 75 KB file did not get
-          # through the browser upload, and the parts reassemble byte for byte.
-          cat pp00.part pp01.part pp02.part > fix-1-input.patch
-          sha256sum fix-1-input.patch
-          git apply --verbose fix-1-input.patch
+          # The unicode SendInput fix and the per-character route log live in
+          # the tree now (clients/windows/src/win/input.rs), so there is no
+          # patch to apply any more; check the tree instead of trusting it.
+          grep -q 'fn send_unicode_unit' clients/windows/src/win/input.rs
+          grep -q 'route=sendinput' clients/windows/src/win/input.rs
+          grep -q 'route=post-wmchar' clients/windows/src/win/input.rs
+          grep -q 'input summary:' clients/windows/src/win/input.rs
+          echo "the unicode SendInput fix and the per-character route log are in the tree"
       - name: Compile the Windows e2e tests
         shell: pwsh
         working-directory: clients/windows
@@ -466,8 +475,19 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($pending)) { Write-Output "nothing new to commit"; exit 0 }
           git commit -m "Keep the showcase run's own log"
           git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
-          git push origin HEAD:main
-          Write-Output "committed"
+          # The evidence is also kept as a run artifact. Pushing it back must
+          # never fail the run, and main may have moved while this run worked.
+          $pushed = $false
+          for ($i = 1; $i -le 3; $i++) {
+            git fetch origin main 2>&1 | Out-Host
+            git rebase origin/main 2>&1 | Out-Host
+            git push origin HEAD:main 2>&1 | Out-Host
+            if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+            Write-Output "push attempt $i did not go through; trying again"
+            Start-Sleep -Seconds (5 * $i)
+          }
+          if ($pushed) { Write-Output "committed and pushed" }
+          else { Write-Output "could not push the log back to main; it is in the run artifact freefall-showcase" }
 
   # End-to-end test of the prewired setup: run the installer script on a clean
   # runner, then prove the app answers with no further setup. The key comes from
