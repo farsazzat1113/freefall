@@ -324,9 +324,19 @@ jobs:
           Start-Sleep -Seconds 2
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
           $env:FREEFALL_INPUT_LOG = (Join-Path (Get-Location) "out/input.log")
+          $fixed = Join-Path $env:LOCALAPPDATA "freefall/input.log"
+          Remove-Item -LiteralPath $fixed -Force -ErrorAction SilentlyContinue
           $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
           & $exe --text "type this sentence: the first target is Notepad, and this is the first sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskA.log
           "stage A client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          # The route log. The client writes it where FREEFALL_INPUT_LOG says and
+          # always to %LOCALAPPDATA%\freefall\input.log, which is read here in
+          # case the launch dropped the environment.
+          if (Test-Path -LiteralPath $fixed) { Copy-Item -LiteralPath $fixed -Destination out/input.log -Force }
+          if (Test-Path -LiteralPath out/input.log) {
+            "route log A: $((Get-Content out/input.log).Count) line(s)" | Tee-Object -FilePath out/verdict.txt -Append
+            Get-Content out/input.log | Select-Object -First 2 | ForEach-Object { "  $_" } | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "route log A: the client wrote no route log" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 2
       - name: Stage B - a second sentence into a second Notepad
         shell: pwsh
@@ -340,9 +350,16 @@ jobs:
           Start-Sleep -Seconds 2
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
           $env:FREEFALL_INPUT_LOG = (Join-Path (Get-Location) "out/inputB.log")
+          $fixed = Join-Path $env:LOCALAPPDATA "freefall/input.log"
+          Remove-Item -LiteralPath $fixed -Force -ErrorAction SilentlyContinue
           $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
           & $exe --text "type this sentence: the second target is the second Notepad, and this is the second sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskB.log
           "stage B client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
+          if (Test-Path -LiteralPath $fixed) { Copy-Item -LiteralPath $fixed -Destination out/inputB.log -Force }
+          if (Test-Path -LiteralPath out/inputB.log) {
+            "route log B: $((Get-Content out/inputB.log).Count) line(s)" | Tee-Object -FilePath out/verdict.txt -Append
+            Get-Content out/inputB.log | Select-Object -First 2 | ForEach-Object { "  $_" } | Tee-Object -FilePath out/verdict.txt -Append
+          } else { "route log B: the client wrote no route log" | Tee-Object -FilePath out/verdict.txt -Append }
           Start-Sleep -Seconds 2
 
       - name: Put the download page in front
@@ -460,12 +477,18 @@ jobs:
           foreach ($f in 'out/taskA.log','out/taskB.log','out/input.log','out/inputB.log','out/verdict.txt','out/stages.txt','out/voice.log') {
             if (Test-Path $f) { Copy-Item $f ("evidence/" + (Split-Path $f -Leaf)) -Force }
           }
-          $routeSource = $null
-          if (Test-Path "out/input.log") { Copy-Item "out/input.log" "evidence/input.log.txt" -Force; $routeSource = "evidence/input.log.txt" }
-          elseif (Test-Path "out/taskA.log") { Copy-Item "out/taskA.log" "evidence/taskA.log.txt" -Force; $routeSource = "evidence/taskA.log.txt" }
-          if ($null -ne $routeSource) {
+          $routeSources = @()
+          if (Test-Path "out/input.log") { Copy-Item "out/input.log" "evidence/input.log.txt" -Force; $routeSources += "evidence/input.log.txt" }
+          if (Test-Path "out/inputB.log") { Copy-Item "out/inputB.log" "evidence/inputB.log.txt" -Force; $routeSources += "evidence/inputB.log.txt" }
+          if ($routeSources.Count -eq 0 -and (Test-Path "out/taskA.log")) {
+            Copy-Item "out/taskA.log" "evidence/taskA.log.txt" -Force; $routeSources += "evidence/taskA.log.txt"
+          }
+          if ($routeSources.Count -gt 0) {
             "== one line per character: the route it took and what came back ==" | Out-File -Encoding utf8 evidence/input-routes.txt
-            Select-String -Path $routeSource -Pattern 'input #|input summary' | ForEach-Object { $_.Line } | Out-File -Encoding utf8 -Append evidence/input-routes.txt
+            foreach ($src in $routeSources) {
+              "== $src ==" | Out-File -Encoding utf8 -Append evidence/input-routes.txt
+              Select-String -Path $src -Pattern 'input run:|input #|input summary' | ForEach-Object { $_.Line } | Out-File -Encoding utf8 -Append evidence/input-routes.txt
+            }
             "== end ==" | Out-File -Encoding utf8 -Append evidence/input-routes.txt
           }
           git config user.name "our-build"
