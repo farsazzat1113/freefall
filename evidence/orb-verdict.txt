@@ -7,14 +7,14 @@ wrote out/orb-error.png (error, 96px)
 freefall orb: on screen at 464,18 (96px), state listening
 foreground orb exit: 0
 freefall orb: on screen at 464,18 (96px), state idle
-the icon says: {"pid": 6424, "rect": [464, 18, 560, 114], "size": 96, "margin": 18, "screen_width": 1024, "state": "listening", "hwnd": 131550}
-window from the record: 131550
+the icon says: {"pid": 7780, "rect": [464, 18, 560, 114], "size": 96, "margin": 18, "screen_width": 1024, "state": "listening", "hwnd": 327704}
+window from the record: 327704
 rect: left 464 top 18 size 96x96; screen width 1024; centre 512
 styles: topmost True, layered True, tool window True
 off centre by 0 px, top edge at 18 px
 RESULT: the icon is on screen, centred at the top, topmost and layered.
-screenshot: 272155 bytes
-the agent's own icon: hwnd 262628 at 464,18,560,114 state listening
+screenshot: 272924 bytes
+the agent's own icon: hwnd 1507770 at 464,18,560,114 state listening
 the agent's icon centre: 512 on a 1024 wide screen
 RESULT: the agent starts the floating icon by itself.
 fed 72000 bytes of PCM
