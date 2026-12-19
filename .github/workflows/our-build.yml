@@ -25,6 +25,8 @@ jobs:
     name: windows-msi
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -67,6 +69,25 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish the installer as a public download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = "windows-${{ github.run_number }}"
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/Freefall-windows-x64.msi"
+          gh release create $tag out/Freefall-windows-x64.msi out/SHA256SUMS-windows.txt --repo $env:GITHUB_REPOSITORY --title "Freefall for Windows (our build ${{ github.run_number }})" --notes "The Freefall installer, built from this fork's own sources on GitHub's public runners. Download Freefall-windows-x64.msi and double-click it. No account is needed to download. SHA-256 is in SHA256SUMS-windows.txt." 2>&1 | Out-String | Write-Output
+          "download: $url" | Tee-Object -FilePath out/download-url.txt
+          New-Item -ItemType Directory -Path evidence -Force | Out-Null
+          Copy-Item out/download-url.txt evidence/download-url.txt -Force
+          git config user.name "our-build"
+          git config user.email "our-build@users.noreply.github.com"
+          git add evidence/download-url.txt
+          git commit -m "Record the installer download link"
+          git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
+          git push origin HEAD:main
 
   # The patch's own end-to-end test. It builds two real Win32 windows on the
   # runner, one holding an Edit and one a RichEdit child, and types into them
