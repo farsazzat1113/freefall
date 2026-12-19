@@ -1604,7 +1604,36 @@ def build_parser() -> argparse.ArgumentParser:
     orb.add_argument("--render", default=None, help="draw the icon to this PNG and exit")
     orb.add_argument("--seconds", type=float, default=None, help="close after this long")
     orb.set_defaults(func=cmd_orb)
+
+    audio = sub.add_parser("audio", help="what Windows says is plugged in: microphones and speakers")
+    audio.add_argument("--tone", action="store_true", help="play a one-second test tone")
+    audio.add_argument("--save", metavar="PATH", help="write the test tone to a WAV instead of playing it")
+    audio.set_defaults(func=cmd_audio)
     return p
+
+
+def cmd_audio(args) -> int:
+    from .audio import win_audio
+
+    devices = win_audio.devices()
+    mics, speakers = devices["microphones"], devices["speakers"]
+    print(f"microphones: {len(mics)}")
+    for name in mics:
+        print(f"  - {name}")
+    print(f"speakers: {len(speakers)}")
+    for name in speakers:
+        print(f"  - {name}")
+    if args.tone or args.save:
+        tone = win_audio.sine(1.0, 24000, 660.0)
+        if args.save:
+            with open(args.save, "wb") as f:
+                f.write(win_audio.pcm_to_wav(tone, 24000))
+            print(f"wrote {args.save} ({len(tone)} bytes of PCM)")
+            return 0
+        played = win_audio.play_once(tone, 24000)
+        print("tone played" if played else "no speaker would play the tone")
+        return 0 if played else 1
+    return 0
 
 
 def cmd_orb(args) -> int:
