@@ -196,6 +196,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           freefall orb --state listening --seconds 3 2>&1 | Tee-Object -FilePath out/orb-verdict.txt -Append
           "foreground orb exit: $LASTEXITCODE" | Tee-Object -FilePath out/orb-verdict.txt -Append
+      - name: What sound Windows reports, and a test tone
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          freefall audio 2>&1 | Tee-Object -FilePath out/orb-verdict.txt -Append
+          freefall audio --save out/tone.wav 2>&1 | Tee-Object -FilePath out/orb-verdict.txt -Append
+          "tone file: $((Get-Item out/tone.wav -ErrorAction SilentlyContinue).Length) bytes" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          $env:FREEFALL_VOICE_OUT = 'brain'
+          freefall audio --tone 2>&1 | Tee-Object -FilePath out/orb-verdict.txt -Append
+          "tone attempt exit: $LASTEXITCODE" | Tee-Object -FilePath out/orb-verdict.txt -Append
       - name: Put it on screen and check where it is
         shell: pwsh
         run: |
@@ -270,6 +280,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path evidence | Out-Null
           Copy-Item out/orb-on-screen.png evidence/orb-on-screen.png -Force -ErrorAction SilentlyContinue
           Copy-Item out/orb-verdict.txt evidence/orb-verdict.txt -Force -ErrorAction SilentlyContinue
+          Copy-Item out/tone.wav evidence/tone.wav -Force -ErrorAction SilentlyContinue
           foreach ($st in 'idle','listening','thinking','speaking','error') {
             Copy-Item "out/orb-$st.png" "evidence/orb-$st.png" -Force -ErrorAction SilentlyContinue
           }
@@ -564,6 +575,8 @@ jobs:
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           "client on path: $((Get-Command freefall-windows.exe -ErrorAction SilentlyContinue).Source)" | Tee-Object -FilePath out/verdict.txt -Append
           $wav = (Resolve-Path out/voice.wav).Path
+          # Keep what the agent actually said, so the voice can be listened to.
+          $env:FREEFALL_VOICE_WAV = (Join-Path (Get-Location) "out/agent-voice.wav")
           freefall run --voice-file $wav --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --no-confirm --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
           "voice run exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           $tail = ((Get-Content out/voice.log -Tail 12) -join ' / ') -replace '%','%%' -replace "`r",' ' -replace "`n",' '
@@ -650,7 +663,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           New-Item -ItemType Directory -Path evidence -Force | Out-Null
-          foreach ($f in 'out/taskA.log','out/taskB.log','out/input.log','out/inputB.log','out/verdict.txt','out/stages.txt','out/voice.log') {
+          foreach ($f in 'out/taskA.log','out/taskB.log','out/input.log','out/inputB.log','out/verdict.txt','out/stages.txt','out/voice.log','out/agent-voice.wav') {
             if (Test-Path $f) { Copy-Item $f ("evidence/" + (Split-Path $f -Leaf)) -Force }
           }
           $routeSources = @()
