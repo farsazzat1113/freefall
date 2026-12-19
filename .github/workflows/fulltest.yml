@@ -207,17 +207,7 @@ jobs:
           path: out/
           if-no-files-found: warn
           retention-days: 7
-      - name: Publish the recording
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $ErrorActionPreference = 'Continue'
-          $assets = @()
-          foreach ($f in 'out/fulltest.mp4','out/verdict.txt','out/cmd1.log','out/cmd2.log','out/cmd3.log','out/cmd4.log') { if (Test-Path $f) { $assets += $f } }
-          if ($assets.Count -eq 0) { "nothing to publish"; exit 0 }
-          $tag = "fulltest-${{ github.run_number }}"
-          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Freefall full test ${{ github.run_number }}" --notes "One continuous recording, no cuts: spoken Egyptian Arabic drives the app to search GitHub, read what it found, write and run a piece of Python, and download a small file." 2>&1 | Tee-Object -FilePath out/verdict.txt -Append
-          "video URL: https://github.com/${{ github.repository }}/releases/download/$tag/fulltest.mp4" | Tee-Object -FilePath out/verdict.txt -Append
+      # Nothing is published from here any more: the recording, the verdict and
+      # the logs stay workflow artifacts (the run page), never a public release
+      # asset. The only public download this repo offers is the Windows
+      # installer, published by our-build.yml.

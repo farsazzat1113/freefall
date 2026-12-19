@@ -147,7 +147,6 @@ jobs:
             "the install check wrote no verdict" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
           New-Item -ItemType Directory -Force -Path evidence | Out-Null
-          Copy-Item out/msi-orb-verdict.txt evidence/msi-orb-verdict.txt -Force -ErrorAction SilentlyContinue
           Copy-Item out/orb-after-install.png evidence/orb-after-install.png -Force -ErrorAction SilentlyContinue
           if (-not (Test-Path evidence/orb-after-install.png)) {
             Write-Output "no screenshot: the install check did not get that far"
@@ -156,7 +155,10 @@ jobs:
           $env:GH_TOKEN = "${{ github.token }}"
           git config user.name "our-build"
           git config user.email "our-build@users.noreply.github.com"
-          git add evidence/orb-after-install.png evidence/msi-orb-verdict.txt
+          # One file, and only this one: the picture of what the installer put on
+          # screen, which the user opens without an account. The verdict text
+          # stays in the run summary.
+          git add evidence/orb-after-install.png
           $pending = git status --porcelain
           if ([string]::IsNullOrWhiteSpace($pending)) { Write-Output "nothing new to commit"; exit 0 }
           git commit -m "Keep the icon the installer put on screen"
@@ -432,30 +434,11 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path evidence | Out-Null
-          Copy-Item out/orb-on-screen.png evidence/orb-on-screen.png -Force -ErrorAction SilentlyContinue
-          Copy-Item out/orb-verdict.txt evidence/orb-verdict.txt -Force -ErrorAction SilentlyContinue
-          Copy-Item out/tone.wav evidence/tone.wav -Force -ErrorAction SilentlyContinue
-          Copy-Item out/agent-voice-path.wav evidence/agent-voice-path.wav -Force -ErrorAction SilentlyContinue
-          foreach ($st in 'idle','listening','thinking','speaking','error') {
-            Copy-Item "out/orb-$st.png" "evidence/orb-$st.png" -Force -ErrorAction SilentlyContinue
-          }
-          Get-Content evidence/orb-verdict.txt -ErrorAction SilentlyContinue >> $env:GITHUB_STEP_SUMMARY
-          $env:GH_TOKEN = "${{ github.token }}"
-          git config user.name "our-build"
-          git config user.email "our-build@users.noreply.github.com"
-          git add -A evidence
-          $pending = git status --porcelain
-          if ([string]::IsNullOrWhiteSpace($pending)) { Write-Output "nothing new to commit"; exit 0 }
-          git commit -m "Keep the floating icon's screenshot"
-          git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
-          for ($i = 1; $i -le 3; $i++) {
-            git fetch origin main 2>&1 | Out-Host
-            git rebase origin/main 2>&1 | Out-Host
-            git push origin HEAD:main 2>&1 | Out-Host
-            if ($LASTEXITCODE -eq 0) { Write-Output "pushed"; break }
-            Start-Sleep -Seconds (5 * $i)
-          }
+          # The verdict goes to the run summary, and the screenshots and the
+          # sound files stay in this job's artifact. Nothing from here is
+          # committed to the public repo: the only public download this repo
+          # offers is the Windows installer.
+          if (Test-Path out/orb-verdict.txt) { Get-Content out/orb-verdict.txt >> $env:GITHUB_STEP_SUMMARY }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
@@ -836,26 +819,8 @@ jobs:
             }
             "== end ==" | Out-File -Encoding utf8 -Append evidence/input-routes.txt
           }
-          git config user.name "our-build"
-          git config user.email "our-build@users.noreply.github.com"
-          git add -A evidence
-          $pending = git status --porcelain
-          if ([string]::IsNullOrWhiteSpace($pending)) { Write-Output "nothing new to commit"; exit 0 }
-          git commit -m "Keep the showcase run's own log"
-          git remote set-url origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}"
-          # The evidence is also kept as a run artifact. Pushing it back must
-          # never fail the run, and main may have moved while this run worked.
-          $pushed = $false
-          for ($i = 1; $i -le 3; $i++) {
-            git fetch origin main 2>&1 | Out-Host
-            git rebase origin/main 2>&1 | Out-Host
-            git push origin HEAD:main 2>&1 | Out-Host
-            if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
-            Write-Output "push attempt $i did not go through; trying again"
-            Start-Sleep -Seconds (5 * $i)
-          }
-          if ($pushed) { Write-Output "committed and pushed" }
-          else { Write-Output "could not push the log back to main; it is in the run artifact freefall-showcase" }
+          # The log, the routes and the verdict stay in this job's artifact and
+          # in the run summary. They are not committed to the public repo.
 
 # Paused: the Mac app. Windows is the machine we build for now. To restore,
 # uncomment this job (it is upstream's own DMG script, ad-hoc signed).
