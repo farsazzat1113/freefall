@@ -126,7 +126,7 @@
       <!-- WiX 4/5: the condition is an attribute, not inner text (v3 syntax
            fails with WIX0400 "illegal inner text"). -->
       <Custom Action="LaunchAgent" After="InstallFinalize" Condition="NOT (REMOVE OR Installed)" />
-      <Custom Action="StopAgent" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="StopAgent" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
   </Package>
 </Wix>
