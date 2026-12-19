@@ -14,102 +14,105 @@ whisper:turbo missing
 msiexec exit code: 0
 key present (value never printed)
 spoken text: Freefall, من فضلك نزّل الملف الصغير من الرابط
-[out#0/wav @ 000001f11787ba00] video:0KiB audio:182KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.041795%
-size=     182KiB time=00:00:05.83 bitrate= 256.1kbits/s speed= 675x elapsed=0:00:00.00    
+[out#0/wav @ 00000247c35aa800] video:0KiB audio:182KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.041795%
+size=     182KiB time=00:00:05.83 bitrate= 256.1kbits/s speed= 670x elapsed=0:00:00.00    
 wav: 186702 bytes
 C:\hostedtoolcache\windows\Python\3.13.17\x64\Lib\site-packages\onnxruntime\capi\onnxruntime_validation.py:27: UserWarning: Unsupported Windows version (2025server). ONNX Runtime supports Windows 10 and above, only.
   warnings.warn(
 wav: 186624 bytes at 16000 Hz
-lang ar -> "\u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637."
-lang auto -> "\u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637."
-lang None -> "\u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637."
+lang ar -> "\u0647\u064a\u0641\u0631\u064a \u0641\u0627\u0648 \u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637"
+lang auto -> "\u0647\u064a\u0641\u0631\u064a \u0641\u0627\u0648 \u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637"
+lang None -> "\u0647\u064a\u0641\u0631\u064a \u0641\u0627\u0648 \u0645\u0646 \u0641\u0636\u0644\u0643 \u0646\u0632\u0644 \u0627\u0644\u0645\u0644\u0641 \u0635\u063a\u064a\u0631 \u0645\u0646 \u0627\u0644\u0631\u0627\u0628\u0637"
 edge exe: True False
 browsers on the image: 
 serving 775 bytes
 page written
+browser window after 3s: [Untitled - Profile 1 - Microsoft​ Edge] pid 6764
 stage A client exit: 0
 route log A: 1 line(s)
   input #1 route=ax-value result=ok readback="the first target is Notepad, and this is the first sentence"
 stage B client exit: 0
 route log B: 1 line(s)
   input #1 route=ax-value result=ok readback="the second target is the second Notepad, and this is the second sentence"
-no browser window to put in front
+page in front: Freefall voice demo - Profile 1 - Microsoft​ Edge
 client on path: C:\Program Files\Freefall\bin\freefall-windows.exe
 voice run exit: 0
-[  0.001] freefall 0.3.0 | mode=LIVE | session 20261219-153937-b1cf7d
+[  0.001] freefall 0.3.0 | mode=LIVE | session 20261219-164512-1d8b3f
 [  0.008] provider=gemini:gemini-3.1-flash-lite decider=gemini-decision:gemini-decision-2
 [  0.019] capture: mss display 1 1024x768 px @1x, <= 1280 px, 4 fps max, change-gated
-[  1.593] input tap on: Esc twice within 1 s stops everything; your input pauses the agent
-[  1.593] voice: file D:\a\freefall\freefall\out\voice.wav -> VAD -> whisper:small
+[  0.158] input tap on: Esc twice within 1 s stops everything; your input pauses the agent
+[  0.158] voice: file D:\a\freefall\freefall\out\voice.wav -> VAD -> whisper:small
 C:\hostedtoolcache\windows\Python\3.13.17\x64\Lib\site-packages\onnxruntime\capi\onnxruntime_validation.py:27: UserWarning: Unsupported Windows version (2025server). ONNX Runtime supports Windows 10 and above, only.
   warnings.warn(
-[ 20.784] voice intent: 'من فضلك نزل الملف الصغير من الرابط'
-[ 20.784] voice final: 'من فضلك نزل الملف الصغير من الرابط'
-[ 20.830] task: من فضلك نزل الملف الصغير من الرابط
-[ 20.832] turn 1: frame #10 age 253 ms, 1024x768, 29 KB -> gemini:gemini-3.1-flash-lite
-[ 21.973] cmd 1.1  press win
-[ 21.973] cmd 1.2  wait 500
-[ 21.973] cmd 1.3  type "edge"
-[ 21.973] cmd 1.4  press return
-[ 22.015] cmd 1.5  wait 2000
-[ 22.861]   posted: key_down(cmd=0x5b) key_up(cmd=0x5b)
-[ 22.862]   gate: allow risk=0.04 (gemini-decision:gemini-decision-2, 886 ms) | obs=253 net=1054 inf=0 line=87 disp=889 app=- fb=- total=2283 ms
-[ 23.367]   gate: allow | obs=253 net=1054 inf=0 line=87 disp=1395 app=- fb=- total=2789 ms
-[ 23.427]   posted: unicode('edge')
-[ 23.427]   gate: allow risk=0.05 (gemini-decision:gemini-decision-2, 546 ms) | obs=253 net=1054 inf=0 line=87 disp=1455 app=- fb=- total=2850 ms
-[ 23.428]   posted: key_down(return=0x0d) key_up(return=0x0d)
-[ 23.428]   gate: allow risk=0.06 (gemini-decision:gemini-decision-2, 582 ms) | obs=253 net=1054 inf=0 line=87 disp=1456 app=- fb=- total=2850 ms
-[ 25.429]   gate: allow | obs=253 net=1054 inf=87 line=42 disp=3414 app=- fb=- total=4851 ms
-[ 25.431] turn 2: frame #13 age 54 ms, 1024x768, 28 KB -> gemini:gemini-3.1-flash-lite
-[ 25.934] early step_done p=0.03 (505 ms)
-[ 26.348] cmd 2.1  press return
-[ 26.369] cmd 2.2  wait 3000
-[ 26.623]   posted: key_down(return=0x0d) key_up(return=0x0d)
-[ 26.623]   gate: allow risk=0.03 (gemini-decision:gemini-decision-2, 274 ms) | obs=54 net=891 inf=0 line=25 disp=275 app=- fb=- total=1245 ms
-[ 29.625]   gate: allow | obs=54 net=891 inf=26 line=21 disp=3256 app=- fb=- total=4247 ms
-[ 29.627] turn 3: frame #18 age 210 ms, 1024x768, 45 KB -> gemini:gemini-3.1-flash-lite
-[ 30.027] early step_done p=0.03 (401 ms)
-[ 30.806] cmd 3.1  box 256 192 307 77 "Microsoft Edge"
-[ 30.806] cmd 3.2  click 256 192 left
-[ 30.807]   gate: allow | obs=210 net=1060 inf=0 line=119 disp=2 app=- fb=- total=1390 ms
-[ 30.830] cmd 3.3  wait 2000
-[ 31.284]   posted: mouse_move(256.5,192.5) mouse_down(256.5,192.5) left mouse_up(256.5,192.5) left
-[ 31.284]   gate: allow risk=0.03 (gemini-decision:gemini-decision-2, 417 ms) | obs=210 net=1060 inf=0 line=119 disp=478 app=- fb=- total=1866 ms
-[ 33.291]   gate: allow | obs=210 net=1060 inf=119 line=24 disp=2461 app=- fb=- total=3874 ms
+[ 19.731] voice intent: 'من فضلك نزل الملف الصغير من الرابط.'
+[ 19.731] voice final: 'من فضلك نزل الملف الصغير من الرابط.'
+[ 19.907] task: من فضلك نزل الملف الصغير من الرابط.
+[ 19.909] turn 1: frame #9 age 293 ms, 1024x768, 35 KB -> gemini:gemini-3.1-flash-lite
+[ 21.551] cmd 1.1  click 181 212 left
+[ 21.575] cmd 1.2  done "تم تحميل الملف الصغير بنجاح."
+[ 22.679]   posted: mouse_move(181.5,212.5) mouse_down(181.5,212.5) left mouse_up(181.5,212.5) left
+[ 22.679]   gate: allow risk=0.07 (gemini-decision:gemini-decision-2, 1067 ms) | obs=294 net=1544 inf=0 line=98 disp=1128 app=- fb=- total=3064 ms
+[ 22.680]   gate: allow | obs=294 net=1544 inf=99 line=24 disp=1105 app=- fb=- total=3065 ms
+[ 24.182] done refused: the last action changed nothing on screen
+[ 24.184] turn 2: frame #11 age 249 ms, 1024x768, 35 KB -> gemini:gemini-3.1-flash-lite
+[ 24.406] early step_done p=0.16 (224 ms)
+[ 25.021] cmd 2.1  click 181 212 left
+[ 25.021] cmd 2.2  wait 2000
+[ 25.041] cmd 2.3  done "تم النقر على رابط تحميل الملف الصغير."
+[ 25.344]   posted: mouse_move(181.5,212.5) mouse_down(181.5,212.5) left mouse_up(181.5,212.5) left
+[ 25.344]   gate: allow risk=0.04 (gemini-decision:gemini-decision-2, 280 ms) | obs=249 net=753 inf=0 line=83 disp=324 app=- fb=- total=1410 ms
+[ 27.346]   gate: allow | obs=249 net=753 inf=0 line=83 disp=2325 app=- fb=- total=3411 ms
+[ 27.346]   gate: allow | obs=249 net=753 inf=84 line=21 disp=2304 app=- fb=- total=3411 ms
+[ 28.847] done refused: the last action changed nothing on screen
+[ 28.850] turn 3: frame #14 age 125 ms, 1024x768, 38 KB -> gemini:gemini-3.1-flash-lite
+[ 29.767] early step_done p=0.93 (919 ms)
+[ 29.825] result: done after 2 turn(s), 5 command(s): verified complete by step_done (p=0.93) without another planner turn
+
+Per-action clocks (ms): obs=observation net=transport inf=inference line=writing the line disp=dispatch app=app response fb=feedback
+    #  command                               obs    net    inf   line   disp    app     fb  total
+-------------------------------------------------------------------------------------------------
+1.1    click 181 212 left                    294   1544      0     98   1128      -      -   3064
+1.2    done "تم تحميل الملف الصغير بنج...    294   1544     99     24   1105      -      -   3065
+2.1    click 181 212 left                    249    753      0     83    324      -      -   1410
+2.2    wait 2000                             249    753      0     83   2325      -      -   3411
+2.3    done "تم النقر على رابط تحميل ا...    249    753     84     21   2304      -      -   3411
+
+downloads: demo (1).zip 775 bytes
+downloads: demo.zip 775 bytes
 notepad window 1 [Untitled - Notepad] holds: [the second target is the second Notepad, and this is the second sentence]
 RESULT B: the second Notepad has its sentence.
 notepad window 2 [Untitled - Notepad] holds: [the first target is Notepad, and this is the first sentence]
 RESULT A: the first Notepad has its sentence.
-RESULT: nothing arrived in Downloads from the spoken command.
+RESULT: the spoken command downloaded demo (1).zip, 775 bytes.
 --- voice log tail ---
-3.3    wait 2000                             210   1060    119     24   2461      -      -   3874
-4.1    click 552 353 left                     53   1631      0     25    374      -      -   2083
-4.2    wait 3000                              53   1631     25     23   3354      -      -   5086
-5.1    press return                          256    687      0    120    314    138   3707   1378
-5.2    wait 2000                             256    687      0    120   2316      -      -   3379
-5.3    press ctrl+l                          256    687      0    120   2317      -      -   3380
-5.4    type "https://www.google.com"         256    687    120     74   2582      -      -   3718
-5.5    press return                          256    687    194     28   2555      -      -   3720
-6.1    press win                             194   1363      0     39    253    154   4908   1849
-6.2    wait 1000                             194   1363      0     39   1254      -      -   2850
-6.3    type "edge"                           194   1363      0     39   1309    103   3904   2905
-6.4    wait 1000                             194   1363     39     62   2249      -      -   3906
-6.5    press return                          194   1363     39     62   2250    102   2903   3907
-6.6    wait 3000                             194   1363    100     23   5229      -      -   6909
-7.1    press ctrl+l                          146    522      0     10      2      -      -    680
-7.2    type "https://www.google.com"         146    522      0     10    614      -      -   1292
-7.3    press return                          146    522     10     21    599      -      -   1298
-8.1    press win                             293    694      0      0    533    235      -   1521
-8.2    wait 1000                             293    694      0      0   1534      -      -   2522
-8.3    type "edge"                           293    694      0      0   1588    183      -   2576
-8.4    press return                          293    694      0      0   1590    182      -   2578
-8.5    wait 3000                             293    694      0     32   4559      -      -   5579
+[ 24.184] turn 2: frame #11 age 249 ms, 1024x768, 35 KB -> gemini:gemini-3.1-flash-lite
+[ 24.406] early step_done p=0.16 (224 ms)
+[ 25.021] cmd 2.1  click 181 212 left
+[ 25.021] cmd 2.2  wait 2000
+[ 25.041] cmd 2.3  done "تم النقر على رابط تحميل الملف الصغير."
+[ 25.344]   posted: mouse_move(181.5,212.5) mouse_down(181.5,212.5) left mouse_up(181.5,212.5) left
+[ 25.344]   gate: allow risk=0.04 (gemini-decision:gemini-decision-2, 280 ms) | obs=249 net=753 inf=0 line=83 disp=324 app=- fb=- total=1410 ms
+[ 27.346]   gate: allow | obs=249 net=753 inf=0 line=83 disp=2325 app=- fb=- total=3411 ms
+[ 27.346]   gate: allow | obs=249 net=753 inf=84 line=21 disp=2304 app=- fb=- total=3411 ms
+[ 28.847] done refused: the last action changed nothing on screen
+[ 28.850] turn 3: frame #14 age 125 ms, 1024x768, 38 KB -> gemini:gemini-3.1-flash-lite
+[ 29.767] early step_done p=0.93 (919 ms)
+[ 29.825] result: done after 2 turn(s), 5 command(s): verified complete by step_done (p=0.93) without another planner turn
 
-capture: 234 grabs, 37 kept by change gate, last grab 34.3 ms, encode 4.0 ms
-log: runs\20261219-153937-b1cf7d.jsonl
+Per-action clocks (ms): obs=observation net=transport inf=inference line=writing the line disp=dispatch app=app response fb=feedback
+    #  command                               obs    net    inf   line   disp    app     fb  total
+-------------------------------------------------------------------------------------------------
+1.1    click 181 212 left                    294   1544      0     98   1128      -      -   3064
+1.2    done "تم تحميل الملف الصغير بنج...    294   1544     99     24   1105      -      -   3065
+2.1    click 181 212 left                    249    753      0     83    324      -      -   1410
+2.2    wait 2000                             249    753      0     83   2325      -      -   3411
+2.3    done "تم النقر على رابط تحميل ا...    249    753     84     21   2304      -      -   3411
+
+capture: 111 grabs, 14 kept by change gate, last grab 25.1 ms, encode 3.5 ms
+log: runs\20261219-164512-1d8b3f.jsonl
 ffmpeg exit code: 0 
-raw video: 1311504 bytes
-cutting from 10s for 82s
-[libx264 @ 000001da5aa20bc0] Weighted P-Frames: Y:0.0% UV:0.0%
-[libx264 @ 000001da5aa20bc0] kb/s:16.89
-video: 184476 bytes, 82.000000 s
+raw video: 1164206 bytes
+cutting from 5s for 82s
+[libx264 @ 000001eee0e503c0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 000001eee0e503c0] kb/s:35.77
+video: 378031 bytes, 82.000000 s
