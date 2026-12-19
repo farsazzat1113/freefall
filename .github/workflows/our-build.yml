@@ -309,8 +309,28 @@ jobs:
           Start-Sleep -Seconds 5
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           if (-not (Test-Path -LiteralPath $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
-          Start-Process $edge -ArgumentList "--new-window","http://127.0.0.1:8000/index.html","--start-maximized" | Out-Null
-          Start-Sleep -Seconds 8
+          # A fresh profile plus no first-run dialogs: on a clean runner Edge
+          # otherwise sits on a welcome page and never shows the demo page.
+          $profile = Join-Path $env:TEMP "freefall-edge-profile"
+          New-Item -ItemType Directory -Force -Path $profile | Out-Null
+          $edgeArgs = @(
+            "--new-window", "http://127.0.0.1:8000/index.html", "--start-maximized",
+            "--no-first-run", "--no-default-browser-check",
+            "--disable-features=msEdgeFirstRunExperience,msImplicitSignin",
+            "--user-data-dir=$profile"
+          )
+          Start-Process $edge -ArgumentList $edgeArgs | Out-Null
+          # Wait for the window instead of assuming eight seconds is enough.
+          $win = $null
+          $waited = 0
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 3
+            $waited += 3
+            $win = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+            if ($win) { break }
+          }
+          if ($win) { "browser window after ${waited}s: [$($win.MainWindowTitle)] pid $($win.Id)" | Tee-Object -FilePath out/verdict.txt -Append }
+          else { "no browser window after ${waited}s (edge: $edge)" | Tee-Object -FilePath out/verdict.txt -Append }
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
       - name: Stage A - a full sentence into the first Notepad
         shell: pwsh
@@ -369,13 +389,30 @@ jobs:
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class WinC{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
           $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+          if (-not $b) {
+            # Edge can still be drawing its window: give it another half minute.
+            for ($i = 0; $i -lt 10 -and -not $b; $i++) {
+              Start-Sleep -Seconds 3
+              $b = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+            }
+          }
           if ($b) {
             (New-Object -ComObject WScript.Shell).AppActivate($b.Id) | Out-Null
             Start-Sleep -Seconds 1
             [WinC]::ShowWindow($b.MainWindowHandle, 3) | Out-Null
             [WinC]::SetForegroundWindow($b.MainWindowHandle) | Out-Null
             "page in front: $($b.MainWindowTitle)" | Tee-Object -FilePath out/verdict.txt -Append
-          } else { "no browser window to put in front" | Tee-Object -FilePath out/verdict.txt -Append }
+          } else {
+            # Say what is actually on the screen, so a failure here is readable.
+            $names = @()
+            foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+              if ($w.Current.Name) { $names += $w.Current.Name }
+            }
+            "no browser window to put in front" | Tee-Object -FilePath out/verdict.txt -Append
+            "windows on screen: $($names -join ' | ')" | Tee-Object -FilePath out/verdict.txt -Append
+            $edgeProcs = Get-Process msedge -ErrorAction SilentlyContinue
+            "edge processes: $(@($edgeProcs).Count)" | Tee-Object -FilePath out/verdict.txt -Append
+          }
           Start-Sleep -Seconds 3
       - name: Stage C - speak the Egyptian Arabic command
         shell: pwsh
