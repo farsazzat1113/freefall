@@ -59,6 +59,21 @@ jobs:
           python -I scripts/ci/check_msi.py tables $msi
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi -Version $version
+      - name: What the installer puts in the Start menu and at startup
+        shell: pwsh
+        run: |
+          $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Freefall.lnk"
+          $startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\Freefall.lnk"
+          "start menu shortcut: $(Test-Path $start) -> $start"
+          "startup shortcut: $(Test-Path $startup) -> $startup"
+          if (-not (Test-Path $startup)) { throw "the installer put nothing at startup, so the agent would not start by itself" }
+          $sh = New-Object -ComObject WScript.Shell
+          $lnk = $sh.CreateShortcut($startup)
+          "the startup shortcut runs: $($lnk.TargetPath)"
+          if ($lnk.TargetPath -notlike "*freefall-agent.cmd") { throw "the startup shortcut does not run the agent: $($lnk.TargetPath)" }
+          $exe = Join-Path $env:ProgramFiles "Freefall\freefall-agent.cmd"
+          if (-not (Test-Path $exe)) { throw "the agent launcher is not in the install folder" }
+          "RESULT: the installer starts the agent at login and puts Freefall in the Start menu."
       - name: Keep the download
         shell: pwsh
         run: |
@@ -263,6 +278,33 @@ jobs:
           $g.Dispose(); $bmp.Dispose()
           "screenshot: $((Get-Item $shot).Length) bytes" | Tee-Object -FilePath out/orb-verdict.txt -Append
           if (Test-Path out/orb.pid) { Stop-Process -Id (Get-Content out/orb.pid) -Force -ErrorAction SilentlyContinue }
+      - name: The always-on agent starts the icon by itself
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:PYTHONUNBUFFERED = "1"
+          $record = Join-Path $env:LOCALAPPDATA "freefall\orb.json"
+          Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+          # A runner has no microphone, so the voice session fails; what this
+          # proves is that the agent puts the icon on screen by itself and
+          # keeps the session going, which is the shape of the real thing.
+          $p = Start-Process -FilePath (Get-Command freefall).Source `
+            -ArgumentList @('agent', '--once', '--max-turns', '1') -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 12
+          if (Test-Path $record) {
+            $rec = Get-Content $record -Raw | ConvertFrom-Json
+            "the agent's own icon: hwnd $($rec.hwnd) at $($rec.rect -join ',') state $($rec.state)" | Tee-Object -FilePath out/orb-verdict.txt -Append
+            $centre = [int]$rec.rect[0] + [int]($rec.size / 2)
+            "the agent's icon centre: $centre on a $($rec.screen_width) wide screen" | Tee-Object -FilePath out/orb-verdict.txt -Append
+            if ([math]::Abs($centre - [int]($rec.screen_width / 2)) -gt 4) { throw "the agent's icon is not centred" }
+            "RESULT: the agent starts the floating icon by itself." | Tee-Object -FilePath out/orb-verdict.txt -Append
+          } else {
+            "the agent started no icon" | Tee-Object -FilePath out/orb-verdict.txt -Append
+            throw "freefall agent started no floating icon"
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          exit 0
       - name: What sound Windows reports, and a test tone
         shell: pwsh
         run: |
