@@ -1609,7 +1609,68 @@ def build_parser() -> argparse.ArgumentParser:
     audio.add_argument("--tone", action="store_true", help="play a one-second test tone")
     audio.add_argument("--save", metavar="PATH", help="write the test tone to a WAV instead of playing it")
     audio.set_defaults(func=cmd_audio)
+
+    agent = sub.add_parser("agent", help="the always-on agent: floating icon, microphone open, no terminal")
+    agent.add_argument("--no-orb", action="store_true", help="do not start the floating icon")
+    agent.add_argument("--icon-size", type=int, default=96, help="icon size in pixels")
+    agent.add_argument("--max-turns", type=int, default=10, help="turns per voice session before it restarts")
+    agent.add_argument("--restart-delay", type=float, default=2.0, help="seconds between voice sessions")
+    agent.add_argument("--once", action="store_true", help="one voice session, then exit (used by the build)")
+    agent.set_defaults(func=cmd_agent)
     return p
+
+
+def cmd_agent(args) -> int:
+    """The always-on agent: the icon at the top of the screen, the microphone
+    open, and a voice session that restarts itself. No window, no terminal, no
+    push-to-talk: Windows starts it at login."""
+    import subprocess
+    import time
+
+    from .orb import state_file
+
+    def tell(word: str) -> None:
+        try:
+            path = state_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(word, encoding="utf-8")
+        except OSError:
+            pass
+
+    quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    orb_proc = None
+    if not args.no_orb and sys.platform == "win32":
+        try:
+            orb_proc = subprocess.Popen(
+                [sys.executable, "-m", "freefall.orb", "--size", str(args.icon_size)],
+                creationflags=quiet,
+            )
+        except OSError as exc:
+            print(f"freefall agent: no icon ({exc})")
+            orb_proc = None
+
+    voice = [sys.executable, "-m", "freefall", "run", "--voice", "--live", "--yes-live", "--no-confirm"]
+    voice += ["--max-turns", str(args.max_turns)]
+    failures = 0
+    try:
+        while True:
+            tell("listening")
+            code = subprocess.call(voice, creationflags=quiet)
+            if args.once:
+                tell("idle")
+                return code
+            failures = 0 if code == 0 else failures + 1
+            if failures >= 3:
+                tell("error")
+                print(f"freefall agent: the voice session keeps failing (exit {code}); stopping")
+                return code
+            tell("idle")
+            time.sleep(args.restart_delay)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if orb_proc is not None:
+            orb_proc.terminate()
 
 
 def cmd_audio(args) -> int:
