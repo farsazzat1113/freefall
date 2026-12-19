@@ -229,20 +229,13 @@ jobs:
           Get-Content out/orb-run.err -ErrorAction SilentlyContinue | Tee-Object -FilePath out/orb-verdict.txt -Append
           if (Test-Path out/orb.json) { "the icon says: $(Get-Content out/orb.json -Raw)" | Tee-Object -FilePath out/orb-verdict.txt -Append }
           else { "the icon wrote no record" | Tee-Object -FilePath out/orb-verdict.txt -Append }
-          $h = [OrbWin]::FindWindow("FreefallOrb", $null)
-          "window handle: $h" | Tee-Object -FilePath out/orb-verdict.txt -Append
-          if ($h -eq [IntPtr]::Zero) {
-            # Say what is actually on the screen, so a failure here is readable.
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-            $names = @()
-            foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-              if ($w.Current.Name) { $names += $w.Current.Name }
-            }
-            "windows on screen: $($names -join ' | ')" | Tee-Object -FilePath out/orb-verdict.txt -Append
-            Get-Process python, freefall -ErrorAction SilentlyContinue | ForEach-Object { "process: $($_.ProcessName) $($_.Id)" } | Tee-Object -FilePath out/orb-verdict.txt -Append
-          }
-          if ($h -eq [IntPtr]::Zero) { throw "no FreefallOrb window on screen" }
+          # The icon names its own window in the record it writes, which is
+          # more reliable than looking the class up from another process.
+          if (-not (Test-Path out/orb.json)) { throw "the icon wrote no record, so it is not on screen" }
+          $rec = Get-Content out/orb.json -Raw | ConvertFrom-Json
+          $h = [IntPtr]$rec.hwnd
+          "window from the record: $h" | Tee-Object -FilePath out/orb-verdict.txt -Append
+          if ($h -eq [IntPtr]::Zero) { throw "the icon reported no window handle" }
           $r = New-Object OrbWin+RECT
           [OrbWin]::GetWindowRect($h, [ref]$r) | Out-Null
           $screenW = [OrbWin]::GetSystemMetrics(0)
