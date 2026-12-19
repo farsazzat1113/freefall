@@ -286,6 +286,7 @@ jobs:
           [WinA]::SetForegroundWindow($np.MainWindowHandle) | Out-Null
           Start-Sleep -Seconds 2
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt
+          $env:FREEFALL_INPUT_LOG = (Join-Path (Get-Location) "out/input.log")
           $exe = Join-Path $env:ProgramFiles "Freefall/bin/freefall-windows.exe"
           & $exe --text "type this sentence: the first target is Notepad, and this is the first sentence" --mode background --private notepad --yes --seconds 120 2>&1 | Out-File -Encoding utf8 out/taskA.log
           "stage A client exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
@@ -414,12 +415,15 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           New-Item -ItemType Directory -Path evidence -Force | Out-Null
-          foreach ($f in 'out/taskA.log','out/taskB.log','out/verdict.txt','out/stages.txt','out/voice.log') {
+          foreach ($f in 'out/taskA.log','out/taskB.log','out/input.log','out/verdict.txt','out/stages.txt','out/voice.log') {
             if (Test-Path $f) { Copy-Item $f ("evidence/" + (Split-Path $f -Leaf)) -Force }
           }
-          if (Test-Path "evidence/taskA.log") {
+          $routeSource = $null
+          if (Test-Path "out/input.log") { Copy-Item "out/input.log" "evidence/input.log.txt" -Force; $routeSource = "evidence/input.log.txt" }
+          elseif (Test-Path "out/taskA.log") { Copy-Item "out/taskA.log" "evidence/taskA.log.txt" -Force; $routeSource = "evidence/taskA.log.txt" }
+          if ($null -ne $routeSource) {
             "== one line per character: the route it took and what came back ==" | Out-File -Encoding utf8 evidence/input-routes.txt
-            Select-String -Path "evidence/taskA.log" -Pattern 'input #|input summary' | ForEach-Object { $_.Line } | Out-File -Encoding utf8 -Append evidence/input-routes.txt
+            Select-String -Path $routeSource -Pattern 'input #|input summary' | ForEach-Object { $_.Line } | Out-File -Encoding utf8 -Append evidence/input-routes.txt
             "== end ==" | Out-File -Encoding utf8 -Append evidence/input-routes.txt
           }
           git config user.name "our-build"
