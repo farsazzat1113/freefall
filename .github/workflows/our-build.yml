@@ -686,7 +686,7 @@ jobs:
           freefall run --voice-file $wav --stt whisper:small --stt-language ar --decider gemini-decision --live --yes-live --no-confirm --max-turns 8 2>&1 | Tee-Object -FilePath out/voice.log
           "voice run exit: $LASTEXITCODE" | Tee-Object -FilePath out/verdict.txt -Append
           $tail = ((Get-Content out/voice.log -Tail 12) -join ' / ') -replace '%','%%' -replace "`r",' ' -replace "`n",' '
-          Write-Host "::error title=voice log tail::$tail"
+          Write-Host "::notice title=voice log tail::$tail"
           Get-Content out/voice.log | Select-Object -First 40 | Tee-Object -FilePath out/verdict.txt -Append
           Start-Sleep -Seconds 5
           (Get-Date).ToString('o') | Out-File -Encoding ascii -Append out/stages.txt

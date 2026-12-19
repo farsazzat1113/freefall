@@ -3,11 +3,7 @@
 name: Scorecard
 
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "41 5 * * 2"
-  branch_protection_rule:
+  # Manual only on this fork: our pipeline is our-build.yml.
   workflow_dispatch:
 
 # Scorecard's result signing allows nothing at the top level but permissions.

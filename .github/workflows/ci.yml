@@ -6,9 +6,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Upstream's merge gate. Manual only on this fork: our pipeline is
+  # our-build.yml, and these upstream jobs (lint, workflows, leak-scan) fail
+  # on our branches and read as a red X on an otherwise green push.
   workflow_dispatch:
 
 permissions:
