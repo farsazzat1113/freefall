@@ -1605,6 +1605,10 @@ def build_parser() -> argparse.ArgumentParser:
     orb.add_argument("--seconds", type=float, default=None, help="close after this long")
     orb.set_defaults(func=cmd_orb)
 
+    check = sub.add_parser("check-model", help="one small call to the planner, and what came back: run this when nothing happens")
+    check.add_argument("--timeout", type=float, default=20.0, help="seconds to wait for the answer")
+    check.set_defaults(func=cmd_check_model)
+
     key = sub.add_parser("key", help="the model key: a small window to paste one, so a new key needs no new build")
     key.add_argument("--show", action="store_true", help="say where the key file is and whether a key is set")
     key.add_argument("--clear", action="store_true", help="delete the key file")
@@ -1798,6 +1802,42 @@ def cmd_agent(args) -> int:
     finally:
         if orb_proc is not None:
             orb_proc.terminate()
+
+
+def cmd_check_model(args) -> int:
+    """One tiny call to the planner, printed in a way a person can read.
+
+    This is the answer to "I typed a task and nothing happened": it names the
+    planner, says whether its key is there, makes one short request with a
+    time limit, and prints what came back or why it failed. A blocked network
+    (a VPN, a proxy, a cafe firewall) shows up here in about twenty seconds
+    instead of as silence in the window."""
+    import asyncio
+
+    from .config import split_spec
+
+    _key_from_install_folder()
+    cfg = _config_from_args(args)
+    limit = float(getattr(args, "timeout", 20.0))
+    print(f"planner: {cfg.provider}")
+    vendor = split_spec(cfg.provider)[0]
+    source = cfg.api_key_source(vendor)
+    print(f"key: {('set from ' + source) if source else 'MISSING for ' + vendor}")
+    if not source:
+        print("RESULT: the planner has no key, so every task will fail.")
+        return 2
+    try:
+        ok, message = asyncio.run(asyncio.wait_for(_ping(cfg.provider, cfg), timeout=limit))
+    except asyncio.TimeoutError:
+        print(f"RESULT: no answer in {limit:.0f}s: the request never completed.")
+        print("  A VPN, a proxy or a firewall that blocks this host looks exactly like this.")
+        return 3
+    except Exception as exc:  # noqa: BLE001 - the reason is the point
+        print(f"RESULT: the planner failed: {type(exc).__name__}: {str(exc)[:200]}")
+        return 4
+    print(message)
+    print("RESULT: the planner answers." if ok else "RESULT: the planner failed.")
+    return 0 if ok else 4
 
 
 def cmd_key(args) -> int:
