@@ -45,6 +45,8 @@ Tools:
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
+- move(corner, x, y): move the floating icon. A corner ("top-right", "bottom-centre"...) or exact x,y; it moves itself and stays there.
+- system(action, argument): the machine itself. action: lock, sleep, restart, shutdown, logoff, open (a file, folder or address in argument), settings (a Windows settings page in argument). Shut down, restart, sleep and log off put a yes/no window in front of him first and happen only if he answers yes; say what he chose, and never say it happened before he answered.
 - say(text): show a short message on screen (for things the user must read).
 - draw(lines): draw on the user's screen to show where, never acting, one line per item:
     circle @"target" 30    step 1 @"target" "Type here"    label @"target" "This one"    arrow 40 40 @"target"
@@ -154,6 +156,43 @@ TOOLS = [
         "check",
         "Ask a fast verifier a yes/no question about the current screen, e.g. 'Does the result list show Jev?'.",
         {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
+    ),
+    ToolSpec(
+        "move",
+        "Move the floating icon to a corner of the screen, or to exact x,y. It moves itself there and stays.",
+        {
+            "type": "object",
+            "properties": {
+                "corner": {
+                    "type": "string",
+                    "enum": [
+                        "top-left", "top-centre", "top-right",
+                        "middle-left", "middle-right",
+                        "bottom-left", "bottom-centre", "bottom-right",
+                    ],
+                },
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+            },
+        },
+    ),
+    ToolSpec(
+        "system",
+        "Control the machine itself: lock, sleep, restart, shutdown, logoff, open a file/folder/address, open a Windows settings page. Shut down, restart, sleep and log off show him a yes/no prompt first.",
+        {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["lock", "sleep", "restart", "shutdown", "logoff", "open", "settings"],
+                },
+                "argument": {
+                    "type": "string",
+                    "description": "For open: the file, folder or address. For settings: the page name, e.g. display.",
+                },
+            },
+            "required": ["action"],
+        },
     ),
     ToolSpec(
         "say",
@@ -638,6 +677,8 @@ class LiveAgent:
             "say": self.tool_say,
             "task": self.tool_task,
             "draw": self.tool_draw,
+            "system": self.tool_system,
+            "move": self.tool_move,
         }.get(ev.name)
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
@@ -678,6 +719,52 @@ class LiveAgent:
         key = f"t{len(self.refs) + 1}"
         self.refs[key] = found
         return key
+
+    async def tool_move(self, corner: str = "", x: int | None = None, y: int | None = None) -> dict:
+        """Move the icon: it reads where it should be and goes there itself."""
+        from ..orb import place_file
+
+        size = 96
+        width, height = 1024, 768
+        try:
+            import ctypes
+
+            width = ctypes.windll.user32.GetSystemMetrics(0) or width
+            height = ctypes.windll.user32.GetSystemMetrics(1) or height
+        except Exception:  # noqa: BLE001 - not Windows, or no display
+            pass
+        margin = 18
+        spots = {
+            "top-left": (margin, margin),
+            "top-centre": ((width - size) // 2, margin),
+            "top-right": (width - size - margin, margin),
+            "middle-left": (margin, (height - size) // 2),
+            "middle-right": (width - size - margin, (height - size) // 2),
+            "bottom-left": (margin, height - size - margin),
+            "bottom-centre": ((width - size) // 2, height - size - margin),
+            "bottom-right": (width - size - margin, height - size - margin),
+        }
+        if x is not None and y is not None:
+            spot = (int(x), int(y))
+        elif corner in spots:
+            spot = spots[corner]
+        else:
+            return {"ok": False, "error": f"unknown corner {corner!r}"}
+        try:
+            path = place_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{spot[0]},{spot[1]}", encoding="utf-8")
+        except OSError as exc:
+            return {"ok": False, "error": f"could not move the icon: {exc}"}
+        return {"ok": True, "at": f"{spot[0]},{spot[1]}"}
+
+    async def tool_system(self, action: str = "", argument: str = "") -> dict:
+        """The machine itself. The ones that are hard to undo ask him first,
+        in a window, and only happen if he answers yes."""
+        from .. import system_actions
+
+        _tell_orb("thinking")
+        return await asyncio.to_thread(system_actions.run, action, argument)
 
     async def tool_find(self, target: str = "") -> dict:
         f = await self.resolver.find(target, wait_s=0.6)
