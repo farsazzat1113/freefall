@@ -4,4 +4,6 @@ wrote out/orb-listening.png (listening, 96px)
 wrote out/orb-thinking.png (thinking, 96px)
 wrote out/orb-speaking.png (speaking, 96px)
 wrote out/orb-error.png (error, 96px)
+freefall orb: on screen at 464,18 (96px), state listening
+foreground orb exit: 0
 window handle: 0
