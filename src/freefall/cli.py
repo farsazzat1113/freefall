@@ -1672,6 +1672,13 @@ def _key_from_install_folder() -> None:
             # A key saved from the settings window is picked up without a
             # restart: the agent calls this before every voice session.
             os.environ["GEMINI_API_KEY"] = text
+            # A Gemini key means a Gemini planner. The built-in default is
+            # OpenRouter, which would fail for lack of its own key; nothing
+            # overrides a provider the user chose in a config file or the
+            # environment.
+            user_config = Path.home() / ".config" / "freefall" / "config.toml"
+            if not os.environ.get("FREEFALL_PROVIDER") and not user_config.exists():
+                os.environ["FREEFALL_PROVIDER"] = "gemini:gemini-3.5-flash-lite"
             return
 
 
