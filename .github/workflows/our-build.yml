@@ -69,14 +69,39 @@ jobs:
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec exited $($p.ExitCode)" }
           try {
+            # What the package itself says it will create, before installing it.
+            try {
+              $wi = New-Object -ComObject WindowsInstaller.Installer
+              $db = $wi.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $wi, @($msi, 0))
+              $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Shortcut, Directory_, Target FROM Shortcut"))
+              $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+              while ($true) {
+                $rec = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+                if (-not $rec) { break }
+                $name = $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(1))
+                $dir = $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(2))
+                $tgt = $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(3))
+                "the package's shortcut table: $name in $dir -> $tgt"
+              }
+            } catch { "could not read the package's shortcut table: $($_.Exception.Message)" }
             $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Freefall.lnk"
-            $startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\Freefall.lnk"
             "start menu shortcut: $(Test-Path $start) -> $start"
-            "startup shortcut: $(Test-Path $startup) -> $startup"
-            if (-not (Test-Path $startup)) { throw "the installer put nothing at startup, so the agent would not start by itself" }
+            # Startup can be the user's folder or the all-users one; say which,
+            # and what is in both, so a wrong location is visible at once.
+            $folders = @(
+              (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"),
+              (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Startup")
+            )
+            $found = @()
+            foreach ($dir in $folders) {
+              "startup folder $dir exists: $(Test-Path $dir)"
+              if (Test-Path $dir) { Get-ChildItem -LiteralPath $dir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { $found += $_.FullName; "  there: $($_.Name)" } }
+            }
+            $startup = $found | Where-Object { $_ -like "*Freefall.lnk" } | Select-Object -First 1
+            if (-not $startup) { throw "the installer put nothing at startup, so the agent would not start by itself" }
             $sh = New-Object -ComObject WScript.Shell
             $lnk = $sh.CreateShortcut($startup)
-            "the startup shortcut runs: $($lnk.TargetPath)"
+            "the startup shortcut is $startup and runs: $($lnk.TargetPath)"
             if ($lnk.TargetPath -notlike "*freefall-agent.cmd") { throw "the startup shortcut does not run the agent: $($lnk.TargetPath)" }
             $launcher = Join-Path $env:ProgramFiles "Freefall\freefall-agent.cmd"
             if (-not (Test-Path $launcher)) { throw "the agent launcher is not in the install folder" }
