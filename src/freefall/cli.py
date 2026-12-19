@@ -1640,6 +1640,36 @@ def cmd_update_check(args) -> int:
     return autoupdate.main(argv)
 
 
+def _key_from_install_folder() -> None:
+    """A private build ships its model key next to the brain, and the app uses
+    it when the environment has none. Two places, in this order: the folder the
+    installer wrote (LOCALAPPDATA, where a key pasted into the settings window
+    also goes) and the install folder itself. Never a hardcoded key, and never
+    a key in the source tree."""
+    if os.environ.get("GEMINI_API_KEY"):
+        return
+    candidates = []
+    try:
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidates.append(Path(local) / "freefall" / "key.txt")
+    except Exception:  # noqa: BLE001 - a missing key is not an error here
+        pass
+    try:
+        # brain\python\python.exe -> brain -> the install folder
+        candidates.append(Path(sys.executable).resolve().parents[2] / "gemini-key.txt")
+    except (IndexError, OSError):
+        pass
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            os.environ["GEMINI_API_KEY"] = text
+            return
+
+
 def cmd_agent(args) -> int:
     """The always-on agent: the icon at the top of the screen, the microphone
     open, and a voice session that restarts itself. No window, no terminal, no
@@ -1655,6 +1685,7 @@ def cmd_agent(args) -> int:
 
     from .orb import state_file
 
+    _key_from_install_folder()
     quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
     def log(line: str) -> None:
