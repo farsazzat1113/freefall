@@ -87,7 +87,9 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
 fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
     let msgs = background::messages(events)?;
     let mut focus: Option<HWND> = None;
-    for m in msgs {
+    let mut sent_keys = 0usize;
+    let mut posted_chars = 0usize;
+    for (i, m) in msgs.into_iter().enumerate() {
         match m {
             Msg::Mouse { msg, x, y, wparam } => {
                 let screen = POINT {
@@ -143,19 +145,43 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                 // keyboard of whatever is in front.
                 // SAFETY: a plain query, no side effect.
                 let fg = unsafe { GetForegroundWindow() };
+                let ch = char::from_u32(unit as u32).unwrap_or('?');
                 if owned_by(fg, target) {
-                    send_unicode_unit(unit)?;
+                    // Public #2069: a line that reports ok while nothing was
+                    // typed has to be told apart from one that never arrived,
+                    // so every character says which route it took and what
+                    // came back from it.
+                    match send_unicode_unit(unit) {
+                        Ok(()) => {
+                            sent_keys += 1;
+                            eprintln!("input #{i} char {ch:?} route=sendinput result=ok");
+                        }
+                        Err(e) => {
+                            eprintln!("input #{i} char {ch:?} route=sendinput result={e}");
+                            return Err(e);
+                        }
+                    }
                 } else {
                     let h = match focus {
                         Some(h) => h,
                         None => *focus.insert(focus_window(target)?),
                     };
-                    post(h, background::WM_CHAR, unit as usize, 1)?;
+                    match post(h, background::WM_CHAR, unit as usize, 1) {
+                        Ok(()) => {
+                            posted_chars += 1;
+                            eprintln!("input #{i} char {ch:?} route=post-wmchar result=ok");
+                        }
+                        Err(e) => {
+                            eprintln!("input #{i} char {ch:?} route=post-wmchar result={e}");
+                            return Err(e);
+                        }
+                    }
                 }
             }
             Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
         }
     }
+    eprintln!("input summary: {sent_keys} character(s) by sendinput, {posted_chars} posted as WM_CHAR");
     Ok("pid-events")
 }
 
