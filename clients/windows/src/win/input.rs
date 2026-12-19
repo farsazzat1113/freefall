@@ -86,6 +86,7 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
 
 fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
     let msgs = background::messages(events)?;
+    note(format!("input run: {} planned event(s) for this sentence", msgs.len()));
     let mut focus: Option<HWND> = None;
     let mut sent_keys = 0usize;
     let mut posted_chars = 0usize;
@@ -213,17 +214,37 @@ fn send_unicode_unit(unit: u16) -> Result<(), String> {
 }
 
 /// One line about what the input layer did. The Windows client is a windowed
-/// program, so stderr goes nowhere; when FREEFALL_INPUT_LOG names a file the
-/// notes go there instead, which is how a run can be read afterwards.
+/// program, so stderr goes nowhere; the notes go to every log file that opens:
+/// the one FREEFALL_INPUT_LOG names, and always %LOCALAPPDATA%\freefall\input.log,
+/// so a launcher that drops the environment cannot hide what the input layer
+/// did. Public #2069 is exactly that question.
 fn note(line: String) {
+    use std::io::Write;
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(path) = std::env::var("FREEFALL_INPUT_LOG") {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "{line}");
-            return;
+        paths.push(std::path::PathBuf::from(path));
+    }
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        let fixed = std::path::PathBuf::from(dir)
+            .join("freefall")
+            .join("input.log");
+        if !paths.contains(&fixed) {
+            paths.push(fixed);
         }
     }
-    eprintln!("{line}");
+    let mut wrote = false;
+    for path in &paths {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{line}");
+            wrote = true;
+        }
+    }
+    if !wrote {
+        eprintln!("{line}");
+    }
 }
 
 fn input(r: &Record) -> Option<INPUT> {
