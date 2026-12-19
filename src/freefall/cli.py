@@ -1616,18 +1616,57 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--max-turns", type=int, default=10, help="turns per voice session before it restarts")
     agent.add_argument("--restart-delay", type=float, default=2.0, help="seconds between voice sessions")
     agent.add_argument("--once", action="store_true", help="one voice session, then exit (used by the build)")
+    agent.add_argument("--no-update", action="store_true", help="do not check the release for a newer installer")
     agent.set_defaults(func=cmd_agent)
+
+    upd = sub.add_parser("update-check", help="look for a newer installer and take it")
+    upd.add_argument("--check", action="store_true", help="only say whether an update exists")
+    upd.add_argument("--json", action="store_true")
+    upd.add_argument("--record", metavar="HASH", help="record this hash as the installed one")
+    upd.set_defaults(func=cmd_update_check)
     return p
+
+
+def cmd_update_check(args) -> int:
+    from . import autoupdate
+
+    argv = []
+    if args.check:
+        argv.append("--check")
+    if args.json:
+        argv.append("--json")
+    if args.record:
+        argv += ["--record", args.record]
+    return autoupdate.main(argv)
 
 
 def cmd_agent(args) -> int:
     """The always-on agent: the icon at the top of the screen, the microphone
     open, and a voice session that restarts itself. No window, no terminal, no
-    push-to-talk: Windows starts it at login."""
+    push-to-talk: Windows starts it at login, and the installer starts it when
+    it finishes.
+
+    The icon stays on screen whatever the voice session does. A session that
+    cannot start (no key yet, no microphone) is retried with a growing wait and
+    the icon shows its error state; it is never a reason to take the icon away,
+    because "nothing is there" is the one thing the user must not see."""
     import subprocess
     import time
 
     from .orb import state_file
+
+    quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def log(line: str) -> None:
+        # The agent runs with no window, so this file is the only place its
+        # words can be read: why the icon is red, why a session ended.
+        try:
+            path = state_file().with_name("agent.log")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+        except OSError:
+            pass
 
     def tell(word: str) -> None:
         try:
@@ -1637,35 +1676,79 @@ def cmd_agent(args) -> int:
         except OSError:
             pass
 
-    quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     orb_proc = None
-    if not args.no_orb and sys.platform == "win32":
+
+    def start_orb() -> None:
+        nonlocal orb_proc
+        if args.no_orb or sys.platform != "win32":
+            return
         try:
             orb_proc = subprocess.Popen(
                 [sys.executable, "-m", "freefall.orb", "--size", str(args.icon_size)],
                 creationflags=quiet,
             )
+            log(f"icon started (pid {orb_proc.pid})")
         except OSError as exc:
-            print(f"freefall agent: no icon ({exc})")
+            log(f"no icon ({exc})")
             orb_proc = None
+
+    start_orb()
+
+    # Keep the installed copy current from here, because this is the piece that
+    # runs at login whether or not a window is open.
+    if not getattr(args, "no_update", False):
+        import threading
+
+        from . import autoupdate
+
+        def _updated(_result) -> None:
+            # The installer has replaced the files; start the new version.
+            try:
+                subprocess.Popen([sys.executable, "-m", "freefall", "agent"], creationflags=quiet)
+            finally:
+                os._exit(0)
+
+        try:
+            if not autoupdate.installed_hash():
+                autoupdate.record_installed(autoupdate.published_hash())
+        except Exception:  # noqa: BLE001 - offline is not an error
+            pass
+        threading.Thread(target=autoupdate.check_forever, kwargs={"on_update": _updated}, daemon=True).start()
 
     voice = [sys.executable, "-m", "freefall", "run", "--voice", "--live", "--yes-live", "--no-confirm"]
     voice += ["--max-turns", str(args.max_turns)]
     failures = 0
+    log("agent started")
     try:
         while True:
+            if orb_proc is not None and orb_proc.poll() is not None:
+                log(f"the icon stopped (exit {orb_proc.returncode}); starting it again")
+                start_orb()
             tell("listening")
-            code = subprocess.call(voice, creationflags=quiet)
+            log("voice session starting")
+            log_path = state_file().with_name("agent.log")
+            try:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(log_path, "a", encoding="utf-8") as out:
+                    code = subprocess.call(voice, creationflags=quiet, stdout=out, stderr=out)
+            except OSError as exc:
+                log(f"the voice session could not start ({exc})")
+                code = 1
+            log(f"voice session exit {code}")
             if args.once:
                 tell("idle")
                 return code
-            failures = 0 if code == 0 else failures + 1
-            if failures >= 3:
+            if code == 0:
+                failures = 0
+                tell("idle")
+                delay = args.restart_delay
+            else:
+                failures += 1
                 tell("error")
-                print(f"freefall agent: the voice session keeps failing (exit {code}); stopping")
-                return code
-            tell("idle")
-            time.sleep(args.restart_delay)
+                # A session that fails at once must not spin: wait longer each
+                # time, up to a minute, and keep the icon on screen throughout.
+                delay = min(60.0, max(args.restart_delay, 5.0 * failures))
+            time.sleep(delay)
     except KeyboardInterrupt:
         return 0
     finally:
