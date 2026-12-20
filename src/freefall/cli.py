@@ -1621,6 +1621,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     agent = sub.add_parser("agent", help="the always-on agent: floating icon, microphone open, no terminal")
     agent.add_argument("--no-orb", action="store_true", help="do not start the floating icon")
+    agent.add_argument("--decider", help="who decides whether he is talking to Freefall (e.g. gemini-decision)")
     agent.add_argument("--icon-size", type=int, default=96, help="icon size in pixels")
     agent.add_argument("--max-turns", type=int, default=10, help="turns per voice session before it restarts")
     agent.add_argument("--restart-delay", type=float, default=2.0, help="seconds between voice sessions")
@@ -1774,8 +1775,15 @@ def cmd_agent(args) -> int:
             pass
         threading.Thread(target=autoupdate.check_forever, kwargs={"on_update": _updated}, daemon=True).start()
 
-    voice = _self_run("run", extra=["--voice", "--live", "--yes-live", "--no-confirm",
-                                    "--max-turns", str(args.max_turns)])
+    # Without a decider the run falls back to the offline rule, which ignores
+    # ordinary requests spoken to the icon. The key in this build can decide.
+    decider = getattr(args, "decider", None)
+    if not decider and os.environ.get("GEMINI_API_KEY"):
+        decider = "gemini-decision"
+    extra = ["--voice", "--live", "--yes-live", "--no-confirm", "--max-turns", str(args.max_turns)]
+    if decider:
+        extra += ["--decider", decider]
+    voice = _self_run("run", extra=extra)
     failures = 0
     log("agent started")
     try:
