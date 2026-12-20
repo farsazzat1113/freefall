@@ -80,12 +80,50 @@ def check_model() -> int:
     return cli_main(["check-model"])
 
 
+def consent_file() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "Freefall" / "consent.txt"
+
+
+def allowed() -> bool:
+    """The one yes the Windows client needs before its first screen frame.
+
+    The client refuses to send a frame until someone accepts the services it
+    names, and with no console it has nobody to ask, so it stops silently.
+    That is the whole reason a task looked like nothing happening. The yes is
+    asked once, here, where the person can see it, and remembered after that.
+    """
+    mark = consent_file()
+    if mark.exists():
+        return True
+    print("Freefall sees your screen and hears you, and sends that to Google (the planner)")
+    print("so it can answer. Nothing is sent anywhere else.")
+    try:
+        answer = input("Type yes to allow that, or press Enter to quit: ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer not in ("yes", "y"):
+        print("Not allowed, so nothing was sent.")
+        return False
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("yes\n", encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
 def run_task(task: str) -> int:
     client = client_path()
     if client is None:
         print("freefall: the client is not in this build")
         return 1
-    return subprocess.call([str(client), "--text", task])
+    print(f"task: {task}")
+    code = subprocess.call([str(client), "--yes", "--text", task])
+    print(f"client exit: {code}")
+    if code != 0:
+        print("The lines above are what the client said. Nothing else ran.")
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -110,6 +148,13 @@ def main(argv: list[str] | None = None) -> int:
         except EOFError:
             pass
         return code
+    if not allowed():
+        print("Press Enter to close.")
+        try:
+            input()
+        except EOFError:
+            pass
+        return 1
     brain = start_brain()
     print()
     try:
