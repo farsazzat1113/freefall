@@ -52,6 +52,11 @@ def load_key() -> None:
         pass
     if os.environ.get("GEMINI_API_KEY") and not os.environ.get("FREEFALL_PROVIDER"):
         os.environ["FREEFALL_PROVIDER"] = "gemini:gemini-3.5-flash-lite"
+    # Hearing him needs a speech-to-text service, and the built-in default is
+    # OpenAI's, which would ask for a second key he does not have. The key in
+    # this exe can transcribe too, so the voice session uses the same one.
+    if os.environ.get("GEMINI_API_KEY") and not os.environ.get("FREEFALL_STT"):
+        os.environ["FREEFALL_STT"] = "gemini:gemini-3.5-flash-lite"
 
 
 def brain_answers(timeout: float = 0.4) -> bool:
