@@ -1686,6 +1686,18 @@ def _key_from_install_folder() -> None:
             return
 
 
+def _self_run(part: str, extra: list[str] | None = None) -> list[str]:
+    """The command that runs another part of Freefall as its own process.
+
+    Installed from a package it is `python -m freefall <part>`. Frozen into one
+    exe there is no python -m and no package on disk: the exe is the entry
+    point, and --cli tells it which part to run.
+    """
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--cli", part, *(extra or [])]
+    return [sys.executable, "-m", "freefall", part, *(extra or [])]
+
+
 def cmd_agent(args) -> int:
     """The always-on agent: the icon at the top of the screen, the microphone
     open, and a voice session that restarts itself. No window, no terminal, no
@@ -1731,7 +1743,7 @@ def cmd_agent(args) -> int:
             return
         try:
             orb_proc = subprocess.Popen(
-                [sys.executable, "-m", "freefall.orb", "--size", str(args.icon_size)],
+                _self_run("orb", extra=["--size", str(args.icon_size)]),
                 creationflags=quiet,
             )
             log(f"icon started (pid {orb_proc.pid})")
@@ -1762,8 +1774,8 @@ def cmd_agent(args) -> int:
             pass
         threading.Thread(target=autoupdate.check_forever, kwargs={"on_update": _updated}, daemon=True).start()
 
-    voice = [sys.executable, "-m", "freefall", "run", "--voice", "--live", "--yes-live", "--no-confirm"]
-    voice += ["--max-turns", str(args.max_turns)]
+    voice = _self_run("run", extra=["--voice", "--live", "--yes-live", "--no-confirm",
+                                    "--max-turns", str(args.max_turns)])
     failures = 0
     log("agent started")
     try:
