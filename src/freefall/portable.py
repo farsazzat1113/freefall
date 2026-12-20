@@ -57,6 +57,9 @@ def load_key() -> None:
     # this exe can transcribe too, so the voice session uses the same one.
     if os.environ.get("GEMINI_API_KEY") and not os.environ.get("FREEFALL_STT"):
         os.environ["FREEFALL_STT"] = "gemini:gemini-3.5-flash-lite"
+    # It answers out loud with the voice Windows already has, so a reply is
+    # heard and not only drawn on the screen.
+    os.environ.setdefault("FREEFALL_SPEAK", "1")
 
 
 def brain_answers(timeout: float = 0.4) -> bool:
