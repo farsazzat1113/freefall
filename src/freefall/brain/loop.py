@@ -9,6 +9,20 @@ newest frame, held modifiers and confirmed commands.
 
 from __future__ import annotations
 
+
+def _speak_answer(text: str) -> None:
+    """Say the answer on the machine's speakers when this build asks for it.
+
+    The one-file build sets FREEFALL_SPEAK=1: it is a voice product, and an
+    answer that only appears on screen leaves the person waiting to hear it.
+    """
+    try:
+        from ..speech_out import speak
+
+        speak(text)
+    except Exception:  # noqa: BLE001 - a silent machine must not stop the run
+        pass
+
 import asyncio
 import re
 import sys
@@ -1371,6 +1385,7 @@ class Brain:
         elif cmd.verb in ("answer", "el_answer"):
             self.print(f"answer: {len(cmd.args['text'])} chars")
             self.said.append(cmd.args["text"])
+            _speak_answer(cmd.args["text"])
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
         elif cmd.verb == "done":
