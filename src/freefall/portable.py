@@ -157,16 +157,44 @@ def start_agent() -> subprocess.Popen | None:
     return proc
 
 
+def run_log() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "freefall" / "run.log"
+
+
+def say(line: str) -> None:
+    """Print a line, and keep it in a file in case the console goes away.
+
+    The Windows client can take the console with it when it stops; when that
+    happens a print raises and the words are lost. The file keeps them.
+    """
+    try:
+        print(line)
+    except Exception:  # noqa: BLE001 - a dead console must not stop the run
+        pass
+    try:
+        path = run_log()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+    except OSError:
+        pass
+
+
 def run_task(task: str) -> int:
     client = client_path()
     if client is None:
-        print("freefall: the client is not in this build")
+        say("freefall: the client is not in this build")
         return 1
-    print(f"task: {task}")
-    code = subprocess.call([str(client), "--yes", "--text", task])
-    print(f"client exit: {code}")
+    say(f"task: {task}")
+    try:
+        code = subprocess.call([str(client), "--yes", "--text", task])
+    except BaseException as exc:  # noqa: BLE001 - say what happened, never go quiet
+        say(f"client could not run: {exc!r}")
+        return 1
+    say(f"client exit: {code}")
     if code != 0:
-        print("The lines above are what the client said. Nothing else ran.")
+        say("The lines above are what the client said. Nothing else ran.")
     return code
 
 
@@ -226,6 +254,12 @@ def main(argv: list[str] | None = None) -> int:
             run_task(task)
     except KeyboardInterrupt:
         pass
+    except BaseException as exc:  # noqa: BLE001 - a crash must say so, not vanish
+        import traceback
+
+        say("Freefall stopped: " + repr(exc))
+        for line in traceback.format_exc().splitlines():
+            say("  " + line)
     finally:
         for child in (agent, brain):
             if child is not None:
