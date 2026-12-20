@@ -1,12 +1,15 @@
 """Freefall in one file.
 
-Double-click the exe and it: prints the planner check, starts the brain on this
-machine (loopback only), and asks for a task. Nothing is installed, no Python
-is needed, no config file is written, and no separate window has to be opened.
+Double-click the exe and it: prints the planner check, asks the one question
+the Windows client needs before it may look at the screen, puts the floating
+icon on screen, opens the microphone, and asks for a task. Nothing is
+installed, no Python is needed, no config file has to be written, and no
+separate window has to be opened.
 
-The exe is also its own helper: with --serve it runs the brain server, with
---check it prints the planner check and exits (that is what the build runs on a
-clean machine to prove the model path).
+The exe is also its own helper. `--serve` runs the brain, `--check` prints the
+planner check and exits, `--cli <part>` runs any part of Freefall as its own
+process (a frozen build has no `python -m freefall`), and `--no-voice` starts
+everything except the microphone session.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -113,6 +117,46 @@ def allowed() -> bool:
     return True
 
 
+def agent_log() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_STATE_HOME") or str(Path.home())
+    return Path(base) / "freefall" / "agent.log"
+
+
+def follow_agent(path: Path) -> None:
+    """Print the agent's own log here, so the console is where failures show.
+
+    The always-on agent runs without a window and writes to a file. Without
+    this, a red icon would be the only sign of a problem, which is exactly the
+    silence this build exists to end.
+    """
+    pos = 0
+    while True:
+        try:
+            if path.exists():
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    f.seek(pos)
+                    chunk = f.read()
+                    pos = f.tell()
+                if chunk:
+                    for line in chunk.splitlines():
+                        print(f"agent: {line}")
+                    sys.stdout.flush()
+        except OSError:
+            pass
+        time.sleep(1.0)
+
+
+def start_agent() -> subprocess.Popen | None:
+    """The icon and the voice session, as a child of this exe."""
+    try:
+        proc = subprocess.Popen([sys.executable, "--cli", "agent"])
+    except OSError as exc:
+        print(f"agent: did not start ({exc})")
+        return None
+    threading.Thread(target=follow_agent, args=(agent_log(),), daemon=True).start()
+    return proc
+
+
 def run_task(task: str) -> int:
     client = client_path()
     if client is None:
@@ -128,7 +172,15 @@ def run_task(task: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        sys.stdout.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - an older stream is fine
+        pass
     load_key()
+    if args[:1] == ["--cli"]:
+        from .cli import main as cli_main
+
+        return cli_main(args[1:])
     if "--serve" in args:
         from .cli import main as cli_main
 
@@ -156,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
             pass
         return 1
     brain = start_brain()
+    agent = None
+    if "--no-voice" not in args:
+        agent = start_agent()
+        print("icon: the floating icon is on screen; talk to it, or type a task below.")
     print()
     try:
         while True:
@@ -171,6 +227,10 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        if brain is not None:
-            brain.terminate()
+        for child in (agent, brain):
+            if child is not None:
+                try:
+                    child.terminate()
+                except OSError:
+                    pass
     return 0
