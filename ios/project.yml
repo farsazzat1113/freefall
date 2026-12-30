@@ -37,3 +37,18 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
+
+  FreeFallRunner:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: runner
+        excludes:
+          - "README.md"
+          - "FFServer.swift"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.farsazzat13.freefall.runner
+        GENERATE_INFOPLIST_FILE: YES
+    scheme:
+      gatherCoverageData: false
