@@ -50,6 +50,26 @@ workflows:
           cd out && zip -qry FreeFall.ipa Payload
           shasum -a 256 FreeFall.ipa | tee FreeFall.ipa.sha256
           ls -l FreeFall.ipa
+      - name: Build the runner, unsigned
+        script: |
+          cd ios
+          xcodebuild build-for-testing \
+            -project "$XCODE_PROJECT" \
+            -scheme FreeFallRunner \
+            -configuration Debug \
+            -sdk iphoneos \
+            -derivedDataPath build-runner \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS=""
+          RUNNER=$(find build-runner -name "FreeFallRunner-Runner.app" -maxdepth 6 | head -1)
+          test -d "$RUNNER" || { echo "no runner app was built"; exit 1; }
+          rm -rf outr && mkdir -p outr/Payload
+          cp -R "$RUNNER" outr/Payload/
+          cd outr && zip -qry FreeFallRunner.ipa Payload
+          shasum -a 256 FreeFallRunner.ipa | tee FreeFallRunner.ipa.sha256
+          ls -l FreeFallRunner.ipa
     artifacts:
       - ios/out/FreeFall.ipa
       - ios/out/FreeFall.ipa.sha256
+      - ios/outr/FreeFallRunner.ipa
+      - ios/outr/FreeFallRunner.ipa.sha256
