@@ -1,0 +1,113 @@
+name: ios
+
+# FreeFall for iPhone, built on GitHub's macOS runner: an unsigned .ipa he can
+# sign on the phone with his own Apple ID, plus a simulator screenshot that
+# proves the app runs and answers.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build-iphone-app
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          xcodegen generate
+          ls -la
+
+      - name: Build for the phone (unsigned)
+        working-directory: ios
+        run: |
+          set -e
+          xcodebuild \
+            -project FreeFall.xcodeproj \
+            -scheme FreeFall \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS=""
+
+      - name: Make the .ipa
+        working-directory: ios
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/FreeFall.app"
+          test -d "$APP" || { echo "no app was built"; exit 1; }
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry FreeFall.ipa Payload
+          ls -l FreeFall.ipa
+          shasum -a 256 FreeFall.ipa | tee FreeFall.ipa.sha256
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "Payload/FreeFall.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "Payload/FreeFall.app/Info.plist"
+
+      - name: Run it in the simulator and photograph it
+        working-directory: ios
+        run: |
+          set -e
+          xcodebuild -project FreeFall.xcodeproj -scheme FreeFall -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO
+          APP="build-sim/Build/Products/Debug-iphonesimulator/FreeFall.app"
+          test -d "$APP" || { echo "no simulator app"; exit 1; }
+          DEVICE=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | sed -E 's/^ +//; s/ \(.*//')
+          echo "simulator: $DEVICE"
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b || true
+          xcrun simctl install "$DEVICE" "$APP"
+          xcrun simctl launch "$DEVICE" com.farsazzat13.freefall -demo
+          sleep 14
+          mkdir -p ../evidence
+          xcrun simctl io "$DEVICE" screenshot ../evidence/ios-simulator.png
+          ls -l ../evidence/ios-simulator.png
+
+      - name: Keep the screenshot in the repository
+        run: |
+          git config user.name "ios-build"
+          git config user.email "ios-build@users.noreply.github.com"
+          git add evidence/ios-simulator.png || true
+          git commit -m "ios: simulator screenshot from run ${{ github.run_id }}" || echo "nothing to commit"
+          git push || echo "could not push (the screenshot is still in the artifact)"
+
+      - name: Keep the .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeFall-ios
+          path: |
+            ios/out/FreeFall.ipa
+            ios/out/FreeFall.ipa.sha256
+            evidence/ios-simulator.png
+          retention-days: 30
+
+      - name: Put the .ipa on a release so the link never changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=ios-latest
+          gh release view $TAG --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create $TAG --repo "$GITHUB_REPOSITORY" --title "FreeFall for iPhone" \
+              --notes "Unsigned .ipa built from this repository on GitHub's macOS runner. Sign it on the phone with your own Apple ID."
+          gh release upload $TAG ios/out/FreeFall.ipa ios/out/FreeFall.ipa.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          SIZE=$(stat -f%z ios/out/FreeFall.ipa)
+          SHA=$(shasum -a 256 ios/out/FreeFall.ipa | cut -d' ' -f1)
+          echo "ipa: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/FreeFall.ipa" >> $GITHUB_STEP_SUMMARY
+          echo "size: $SIZE bytes" >> $GITHUB_STEP_SUMMARY
+          echo "sha256: $SHA" >> $GITHUB_STEP_SUMMARY
