@@ -1,0 +1,55 @@
+# Codemagic build for FreeFall for iPhone.
+#
+# Free tier: 250 macOS minutes a month on a personal account, no card.
+# Produces the same unsigned .ipa the GitHub workflow would, so the phone can
+# sign it with a free Apple ID. No credentials, no signing, nothing secret.
+workflows:
+  ios-unsigned:
+    name: FreeFall iOS (unsigned ipa)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: FreeFall.xcodeproj
+        XCODE_SCHEME: FreeFall
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: XcodeGen
+        script: |
+          brew install xcodegen || true
+          xcodegen --version
+      - name: Generate the Xcode project
+        script: |
+          cd ios
+          xcodegen generate
+          ls -la
+      - name: Build for the phone, unsigned
+        script: |
+          cd ios
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS=""
+      - name: Make the .ipa
+        script: |
+          cd ios
+          APP="build/Build/Products/Release-iphoneos/FreeFall.app"
+          test -d "$APP" || { echo "no app was built"; exit 1; }
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry FreeFall.ipa Payload
+          shasum -a 256 FreeFall.ipa | tee FreeFall.ipa.sha256
+          ls -l FreeFall.ipa
+    artifacts:
+      - ios/out/FreeFall.ipa
+      - ios/out/FreeFall.ipa.sha256
