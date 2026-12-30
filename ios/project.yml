@@ -28,6 +28,7 @@ targets:
         NSSpeechRecognitionUsageDescription: FreeFall turns what you say into text so it can answer.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.farsazzat13.freefall
